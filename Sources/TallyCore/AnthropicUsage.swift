@@ -45,7 +45,7 @@ struct AnthropicUsage: Sendable {
 
     static func decodePlan(_ data: Data) throws -> Plan? {
         struct Profile: Decodable {
-            struct Organization: Decodable { var organization_type: String? }
+            struct Organization: Decodable { var organization_type: String?; var seat_tier: String? }
             var organization: Organization?
         }
         do {
@@ -53,7 +53,10 @@ struct AnthropicUsage: Sendable {
             guard keys?["organization"] != nil || keys?["account"] != nil else { throw invalid() }
             let profile = try JSONDecoder().decode(Profile.self, from: data)
             guard let type = profile.organization?.organization_type, !type.isEmpty else { return nil }
-            // Team can report a Max rate-limit tier. Only subscription organization type names the plan.
+            // Team can report a Max rate-limit tier. Organization type names the plan and seat tier names the Team seat.
+            if type == "claude_team", let seat = ["team_standard": "Team Standard", "team_tier_1": "Team Premium"][profile.organization?.seat_tier ?? ""] {
+                return Plan(name: seat)
+            }
             let names = ["claude_team": "Team", "claude_pro": "Pro", "claude_max": "Max", "claude_enterprise": "Enterprise"]
             return Plan(name: names[type] ?? type)
         } catch { throw invalid() }

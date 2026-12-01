@@ -1233,6 +1233,8 @@ private final class OpenAIProtocol: URLProtocol, @unchecked Sendable {
     let expected = try Wire.decoder().decode(ExtraUsage.self, from: fixture("anthropic-extra"))
     #expect(try Wire.encoder().encode(groups.extraUsage.data) == Wire.encoder().encode(expected))
     #expect(try AnthropicUsage.decodePlan(Data(#"{"organization":{"organization_type":"claude_team","rate_limit_tier":"default_claude_max_5x"}}"#.utf8))?.name == "Team")
+    #expect(try AnthropicUsage.decodePlan(Data(#"{"organization":{"organization_type":"claude_team","rate_limit_tier":"default_claude_max_5x","seat_tier":"team_tier_1"}}"#.utf8))?.name == "Team Premium")
+    #expect(try AnthropicUsage.decodePlan(Data(#"{"organization":{"organization_type":"claude_team","rate_limit_tier":"default_raven","seat_tier":"team_standard"}}"#.utf8))?.name == "Team Standard")
     #expect(try AnthropicUsage.decodePlan(Data(#"{"organization":{"rate_limit_tier":"default_claude_max_5x"}}"#.utf8)) == nil)
     #expect(try AnthropicUsage.decodePlan(Data(#"{"organization":{}}"#.utf8)) == nil)
     #expect(throws: Fault.self) { try AnthropicUsage.decodePlan(Data(#"{"organization":{"organization_type":42}}"#.utf8)) }
