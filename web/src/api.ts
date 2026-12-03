@@ -74,6 +74,13 @@ export function groupIsStale(group: Group<unknown>, now = Date.now()): boolean {
   return group.stale || group.observedAt === null || now - Date.parse(group.observedAt) >= 300_000
 }
 
+export function confirmedWeeklyLimit(account: Account, now = Date.now()): QuotaWindow | null {
+  const quotas = account.groups.quotas
+  if (groupIsStale(quotas, now) || quotas.error) return null
+  return quotas.data?.windows.find(window => window.scope === 'account' && window.cadence === 'weekly' &&
+    !window.stale && (window.usedPercent ?? 0) >= 100 && (window.resetAt === null || Date.parse(window.resetAt) > now)) ?? null
+}
+
 export function decodeAccounts(text: string): AccountsResponse {
   const result: AccountsResponse = JSON.parse(text)
   if (result.status.apiMajor !== 1) throw new Error('Update Tally: this API version is incompatible.')

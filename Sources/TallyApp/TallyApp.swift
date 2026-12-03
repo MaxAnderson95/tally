@@ -475,7 +475,9 @@ struct AccountCard: View {
                     Text(account.groups.quotas.observedAt == nil ? "Quota unavailable" : "No quota windows reported").font(.system(size: 11)).foregroundStyle(Palette.dust)
                 }
             }
-            VStack(spacing: 10) { ForEach(windows) { QuotaRow(window: $0) } }
+            let now = Date()
+            let weeklyLimit = account.confirmedWeeklyLimit(at: now)
+            VStack(spacing: 10) { ForEach(windows) { QuotaRow(window: $0, weeklyLimit: weeklyLimit, now: now) } }
             if let warmup = runtime.warmups[account.id], warmup.needsAttention {
                 Label("Auto warm-up: " + warmup.message, systemImage: "exclamationmark.triangle")
                     .font(.system(size: 11)).foregroundStyle(Palette.ember).fixedSize(horizontal: false, vertical: true)

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { balanceLabel, resetCountLabel, decodeAccounts, displayNow, groupIsStale, limitLabel, moneyLabel, overviewWindows, percentage, resetLabel, scheduleLabel, earlyLimitDate, quotaWarning, type QuotaWindow, type Balance, type Credit, type ResetSummary, type ExtraUsage, type RefreshResponse } from '../src/api.ts'
+import { balanceLabel, resetCountLabel, confirmedWeeklyLimit, decodeAccounts, displayNow, groupIsStale, limitLabel, moneyLabel, overviewWindows, percentage, resetLabel, scheduleLabel, earlyLimitDate, quotaWarning, type QuotaWindow, type Balance, type Credit, type ResetSummary, type ExtraUsage, type RefreshResponse } from '../src/api.ts'
 import type { Redemption } from '../src/api.ts'
 import { creditUsable, RedemptionClient, redemptionLabel } from '../src/redemptions.ts'
 
@@ -295,6 +295,35 @@ test('cached browser readings age without advancing their successful observation
   assert.equal(groupIsStale(quota, Date.parse(observed) + 299_999), false)
   assert.equal(groupIsStale(quota, Date.parse(observed) + 300_000), true)
   assert.equal(quota.observedAt, observed)
+})
+
+test('only a fresh confirmed account-wide weekly limit overrides other quotas', () => {
+  const account = decodeAccounts(readFileSync(new URL('../../Tests/TallyTests/Fixtures/accounts.json', import.meta.url), 'utf8')).accounts[0]
+  const now = Date.parse('2030-09-01T00:00:00Z')
+  const weekly: QuotaWindow = { ...overviewWindows(account)[0], id: 'weekly_all', scope: 'account', cadence: 'weekly',
+    stale: false, usedPercent: 100, remainingPercent: 0, resetAt: new Date(now + 400_000_000).toISOString() }
+  const session: QuotaWindow = { ...weekly, id: 'session', cadence: 'rolling', usedPercent: 82, remainingPercent: 18 }
+  const fable: QuotaWindow = { ...weekly, id: 'fable', scope: 'model', usedPercent: 0, remainingPercent: 100 }
+  const quota = account.groups.quotas
+  quota.stale = false; quota.error = null; quota.observedAt = new Date(now).toISOString()
+  quota.data = { windows: [session, weekly, fable] }
+  assert.equal(confirmedWeeklyLimit(account, now), weekly)
+  assert.equal(confirmedWeeklyLimit(account, now + 300_000), null)
+  quota.stale = true
+  assert.equal(confirmedWeeklyLimit(account, now), null)
+  quota.stale = false
+  quota.error = { code: 'provider_unavailable', message: 'Unavailable', retryAt: null, blockingOperationId: null }
+  assert.equal(confirmedWeeklyLimit(account, now), null)
+  quota.error = null
+  for (const change of [
+    { usedPercent: 99.9 }, { usedPercent: null }, { scope: 'model' }, { cadence: 'rolling' },
+    { stale: true }, { resetAt: new Date(now).toISOString() }, { usedPercent: 0, remainingPercent: 100 },
+  ]) {
+    quota.data.windows = [session, { ...weekly, ...change }, fable]
+    assert.equal(confirmedWeeklyLimit(account, now), null)
+  }
+  quota.data.windows = [{ ...weekly, resetAt: null }]
+  assert.notEqual(confirmedWeeklyLimit(account, now), null)
 })
 
 test('web pacing uses owner projections with native warning thresholds and countdowns', () => {

@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from 'react'
-import { balanceLabel, clockLabel, groupIsStale, moneyLabel, overviewWindows, percentage, quotaWarning, resetCountLabel, type Account, type Fault } from './api'
+import { balanceLabel, clockLabel, confirmedWeeklyLimit, groupIsStale, moneyLabel, overviewWindows, percentage, quotaWarning, resetCountLabel, type Account, type Fault } from './api'
 import { providerName } from './ProviderLogo'
 import { useResetControls } from './ResetControls'
 import { QuotaRow, TallyMeter, Warning } from './QuotaRow'
@@ -26,6 +26,7 @@ export function AccountRow({ account, timezone, disconnected, inventoryError, no
   const quota = account.groups.quotas
   const windows = overviewWindows(account)
   const quotaStale = disconnected || groupIsStale(quota, now)
+  const weeklyLimit = disconnected ? null : confirmedWeeklyLimit(account, now)
   const extraLabel = account.provider === 'xai' ? 'PAYG' : 'Extra usage'
   const [details, setDetails] = useState(false)
   const resets = useResetControls(account)
@@ -55,7 +56,7 @@ export function AccountRow({ account, timezone, disconnected, inventoryError, no
     </div>
     <div className="account-windows" style={{ '--count': Math.max(1, windows.length) } as CSSProperties}>
       {windows.length === 0 ? <div className="window-missing"><TallyMeter percent={null} label="Quota" uncertain /><p>{quota.observedAt ? 'No quota windows reported' : 'Quota unavailable'}</p></div>
-        : windows.map(window => <QuotaRow key={window.id} window={window} stale={quotaStale} now={now} />)}
+        : windows.map(window => <QuotaRow key={window.id} window={window} stale={quotaStale} now={now} weeklyLimit={weeklyLimit} />)}
     </div>
     <div className="account-facts">
       {(account.provider === 'anthropic' || account.provider === 'xai') && <span><span className="muted">{extraLabel}</span> {extraSummary(account)}{(disconnected || groupIsStale(account.groups.extraUsage)) && ' (out of date)'}</span>}

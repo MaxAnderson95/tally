@@ -2387,6 +2387,56 @@ private final class SchedulingScenario: @unchecked Sendable {
     #expect(scenario.count("a") == 2)
 }
 
+@Test @MainActor func confirmedWeeklyLimitOverridesQuotaRows() throws {
+    let now = Date(timeIntervalSince1970: 1_900_000_000)
+    var session = QuotaWindow(id: "session", label: "5-hour", cadence: "rolling", durationSeconds: 18_000,
+                              durationSource: "provider", usedPercent: 82, resetAt: now.addingTimeInterval(10_000))
+    session.derive(at: now, groupStale: false)
+    var weekly = QuotaWindow(id: "weekly_all", label: "Weekly", cadence: "weekly", durationSeconds: 604_800,
+                             durationSource: "provider", usedPercent: 100, resetAt: now.addingTimeInterval(400_000))
+    weekly.derive(at: now, groupStale: false)
+    var fable = weekly
+    fable.id = "fable"; fable.label = "Fable"; fable.scope = "model"; fable.usedPercent = 0
+    fable.derive(at: now, groupStale: false)
+    var account = Account(id: "test", name: "Test")
+    account.groups.quotas.succeed(Quotas(windows: [session, weekly, fable]), at: now)
+    let limit = try #require(account.confirmedWeeklyLimit(at: now))
+    #expect(limit.id == weekly.id)
+    for window in [session, weekly, fable] {
+        let row = QuotaRow(window: window, weeklyLimit: limit, now: now)
+        #expect(row.limitDate == nil)
+        #expect(row.resetWindow.resetAt == weekly.resetAt)
+    }
+    #expect(QuotaRow(window: session, now: now).limitDate != nil)
+    #expect(account.confirmedWeeklyLimit(at: now.addingTimeInterval(300)) == nil)
+    account.groups.quotas.stale = true
+    #expect(account.confirmedWeeklyLimit(at: now) == nil)
+    account.groups.quotas.stale = false
+    account.groups.quotas.error = Fault("provider_unavailable", "Unavailable")
+    #expect(account.confirmedWeeklyLimit(at: now) == nil)
+    account.groups.quotas.error = nil
+    for changed in [
+        { (window: inout QuotaWindow) in window.usedPercent = 99.9 },
+        { (window: inout QuotaWindow) in window.usedPercent = nil },
+        { (window: inout QuotaWindow) in window.scope = "model" },
+        { (window: inout QuotaWindow) in window.cadence = "rolling" },
+        { (window: inout QuotaWindow) in window.stale = true },
+        { (window: inout QuotaWindow) in window.resetAt = now }
+    ] {
+        var candidate = weekly
+        changed(&candidate)
+        account.groups.quotas.data = Quotas(windows: [session, candidate, fable])
+        #expect(account.confirmedWeeklyLimit(at: now) == nil)
+    }
+    weekly.resetAt = nil
+    account.groups.quotas.data = Quotas(windows: [weekly])
+    #expect(account.confirmedWeeklyLimit(at: now) != nil)
+    weekly.usedPercent = 0
+    weekly.derive(at: now, groupStale: false)
+    account.groups.quotas.data = Quotas(windows: [weekly])
+    #expect(account.confirmedWeeklyLimit(at: now) == nil)
+}
+
 @Test @MainActor func pacingBoundariesAndRetryAfterParsing() throws {
     let now = Date(timeIntervalSince1970: 1_900_000_000)
     func window(duration: Double?, elapsed: Double, used: Double? = 20) -> QuotaWindow {

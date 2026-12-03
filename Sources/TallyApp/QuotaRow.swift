@@ -1,14 +1,29 @@
 import SwiftUI
 import TallyCore
 
+extension Account {
+    func confirmedWeeklyLimit(at now: Date) -> QuotaWindow? {
+        let quotas = groups.quotas
+        guard !quotas.stale, quotas.error == nil, let observed = quotas.observedAt,
+              now.timeIntervalSince(observed) < 300 else { return nil }
+        return quotas.data?.windows.first {
+            $0.scope == "account" && $0.cadence == "weekly" && !$0.stale &&
+                ($0.usedPercent ?? 0) >= 100 && ($0.resetAt.map { $0 > now } ?? true)
+        }
+    }
+}
+
 struct QuotaRow: View {
     let window: QuotaWindow
+    var weeklyLimit: QuotaWindow? = nil
     var now = Date()
 
     var limitDate: Date? {
-        guard !window.stale, let used = window.usedPercent, used >= 5 else { return nil }
+        guard weeklyLimit == nil, !window.stale, let used = window.usedPercent, used >= 5 else { return nil }
         return window.pacing?.runOutAt
     }
+
+    var resetWindow: QuotaWindow { weeklyLimit ?? window }
 
     var body: some View {
         let limit = limitDate
@@ -16,19 +31,26 @@ struct QuotaRow: View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 10) {
                 Text(window.label).font(.system(size: 12, weight: .medium)).lineLimit(1).frame(width: 56, alignment: .leading)
-                TallyMeter(percent: window.remainingPercent, fill: running ? Palette.ember : Palette.ink,
-                           uncertain: window.durationSeconds == nil || window.remainingPercent == nil, pace: limit == nil ? nil : pace)
-                    .animation(.easeOut(duration: 0.7), value: window.remainingPercent)
-                Text(window.remainingPercent.map { "\(Int($0.rounded()))%" } ?? "?")
-                    .font(.readout(13)).foregroundStyle(running ? Palette.ember : Palette.ink)
-                    .lineLimit(1).fixedSize().frame(width: 50, alignment: .trailing)
-                    .contentTransition(.numericText(value: window.remainingPercent ?? 0)).animation(.snappy, value: window.remainingPercent)
+                if weeklyLimit != nil {
+                    Spacer(minLength: 0)
+                    Label("Limit reached", systemImage: "flame.fill")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.ember)
+                        .help("The account's weekly allowance is exhausted.")
+                } else {
+                    TallyMeter(percent: window.remainingPercent, fill: running ? Palette.ember : Palette.ink,
+                               uncertain: window.durationSeconds == nil || window.remainingPercent == nil, pace: limit == nil ? nil : pace)
+                        .animation(.easeOut(duration: 0.7), value: window.remainingPercent)
+                    Text(window.remainingPercent.map { "\(Int($0.rounded()))%" } ?? "?")
+                        .font(.readout(13)).foregroundStyle(running ? Palette.ember : Palette.ink)
+                        .lineLimit(1).fixedSize().frame(width: 50, alignment: .trailing)
+                        .contentTransition(.numericText(value: window.remainingPercent ?? 0)).animation(.snappy, value: window.remainingPercent)
+                }
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(window.label), \(window.remainingPercent.map { "\(Int($0.rounded()))%" } ?? "unknown") remaining")
-            if let reset = window.resetAt {
+            .accessibilityLabel(weeklyLimit != nil ? "\(window.label), limit reached, weekly allowance exhausted" : "\(window.label), \(window.remainingPercent.map { "\(Int($0.rounded()))%" } ?? "unknown") remaining")
+            if let reset = resetWindow.resetAt {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text((window.durationSeconds == nil ? "Duration unknown. " : "") + (reset <= now ? "Reset time passed; awaiting update" : "Resets in \(countdown(to: reset))"))
+                    Text((resetWindow.durationSeconds == nil ? "Duration unknown. " : "") + (reset <= now ? "Reset time passed; awaiting update" : "\(weeklyLimit != nil ? "Weekly resets" : "Resets") in \(countdown(to: reset))"))
                         .foregroundStyle(Palette.dust).lineLimit(1)
                     if let limit {
                         Spacer(minLength: 4)
