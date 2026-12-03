@@ -16,12 +16,14 @@ export function TallyMeter({ percent, label, uncertain = false, pace = null }: {
   </div>
 }
 
-export function QuotaRow({ window, stale, now, weeklyLimit = null }: { window: QuotaWindow; stale: boolean; now: number; weeklyLimit?: QuotaWindow | null }) {
-  if (weeklyLimit) return <div className="window" data-tone="empty">
-    <span className="window-label">{window.label}</span>
-    <span className="window-limit window-blocked" title="The account's weekly allowance is exhausted."><Flame />Limit reached</span>
-    <p className="window-timing"><span>{weeklyLimit.resetAt && `Weekly ${resetLabel(weeklyLimit, now).toLowerCase()}`}</span></p>
+export function WeeklyLimitNotice({ window, now }: { window: QuotaWindow; now: number }) {
+  return <div className="weekly-limit-notice">
+    <p>Weekly limit reached</p>
+    {window.resetAt && <span>{resetLabel(window, now)}</span>}
   </div>
+}
+
+export function QuotaRow({ window, stale, now }: { window: QuotaWindow; stale: boolean; now: number }) {
   const limit = earlyLimitDate(window, stale, now)
   const pace = limit !== null && window.resetAt && window.durationSeconds !== null && window.durationSeconds > 0
     ? Math.min(100, Math.max(0, (Date.parse(window.resetAt) - now) / (window.durationSeconds * 1000) * 100)) : null

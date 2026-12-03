@@ -111,7 +111,9 @@ main { max-width: 1240px; margin: 0 auto; min-height: 100dvh; padding: calc(28px
 .window-percent { grid-area: percent; justify-self: end; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
 .window-timing { grid-area: timing; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; color: var(--dust); font-size: 12px; }
 .window-limit { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--ember); font-weight: 600; }
-.window-blocked { grid-column: 2 / -1; grid-row: 1; font-size: 13px; }
+.weekly-limit-notice { grid-column: 1 / -1; display: grid; justify-items: center; align-content: center; gap: 5px; padding: 14px 0; text-align: center; }
+.weekly-limit-notice p { font-size: 14px; font-weight: 600; }
+.weekly-limit-notice span { color: var(--dust); font-size: 12px; font-variant-numeric: tabular-nums; }
 .flame { width: 12px; height: 12px; }
 .window[data-tone="burning"], .window[data-tone="empty"] { --fill: var(--ember); }
 .window[data-tone="burning"] .window-percent, .window[data-tone="empty"] .window-percent { color: var(--ember); }

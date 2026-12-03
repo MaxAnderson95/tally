@@ -891,6 +891,12 @@ private final class DisplayClock: @unchecked Sendable {
         for account in snapshot.accounts.prefix(4) {
             try capture(AccountCard(account: account, runtime: runtime), width: 336, height: 460, name: "native-\(account.provider)-\(suffix)", dark: dark)
         }
+        var limited = snapshot.accounts[0]
+        limited.name = "Work"; limited.active = false
+        let weeklyIndex = try #require(limited.groups.quotas.data?.windows.firstIndex { $0.scope == "account" && $0.cadence == "weekly" })
+        limited.groups.quotas.data?.windows[weeklyIndex].usedPercent = 100
+        limited.groups.quotas.data?.windows[weeklyIndex].derive(at: now, groupStale: false)
+        try capture(AccountCard(account: limited, runtime: runtime), width: 336, height: 172, name: "native-weekly-limit-\(suffix)", dark: dark)
         try capture(HStack(spacing: 14) { Spacer(); MenuPins(runtime: runtime); Text("Mon Sep 7 16:00").font(.system(size: 12)) }.padding(.horizontal, 12), width: 1440, height: 24, name: "native-14-pins-\(suffix)", dark: dark)
         try capture(AccountDetails(account: snapshot.accounts[0]).padding(12), width: 336, height: 1800, name: "native-details-\(suffix)", dark: dark)
         let resetAccount = snapshot.accounts[1]
@@ -2387,7 +2393,7 @@ private final class SchedulingScenario: @unchecked Sendable {
     #expect(scenario.count("a") == 2)
 }
 
-@Test @MainActor func confirmedWeeklyLimitOverridesQuotaRows() throws {
+@Test @MainActor func confirmedWeeklyLimitSelectsAccountNotice() throws {
     let now = Date(timeIntervalSince1970: 1_900_000_000)
     var session = QuotaWindow(id: "session", label: "5-hour", cadence: "rolling", durationSeconds: 18_000,
                               durationSource: "provider", usedPercent: 82, resetAt: now.addingTimeInterval(10_000))
@@ -2402,11 +2408,7 @@ private final class SchedulingScenario: @unchecked Sendable {
     account.groups.quotas.succeed(Quotas(windows: [session, weekly, fable]), at: now)
     let limit = try #require(account.confirmedWeeklyLimit(at: now))
     #expect(limit.id == weekly.id)
-    for window in [session, weekly, fable] {
-        let row = QuotaRow(window: window, weeklyLimit: limit, now: now)
-        #expect(row.limitDate == nil)
-        #expect(row.resetWindow.resetAt == weekly.resetAt)
-    }
+    #expect(limit.resetAt == weekly.resetAt)
     #expect(QuotaRow(window: session, now: now).limitDate != nil)
     #expect(account.confirmedWeeklyLimit(at: now.addingTimeInterval(300)) == nil)
     account.groups.quotas.stale = true
