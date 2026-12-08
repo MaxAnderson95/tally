@@ -338,6 +338,40 @@ private func warmupQuotas(at now: Date, used: Double = 0, reset: Date? = nil) ->
     await restarted.shutdown()
 }
 
+@Test func warmupNowKeepsSettingsAndBlocksImmediateAutomaticResend() async throws {
+    final class Box: @unchecked Sendable {
+        private let lock = NSLock()
+        private var current = Date(timeIntervalSince1970: 1_900_000_000)
+        private var sent: [String] = []
+        func now() -> Date { lock.withLock { current } }
+        func advance(_ seconds: TimeInterval) { lock.withLock { current += seconds } }
+        func record(_ model: String) { lock.withLock { sent.append(model) } }
+        func sends() -> [String] { lock.withLock { sent } }
+    }
+    let box = Box()
+    let owner = TallyOwner(clock: { box.now() }, warmupSend: { box.record($0.model) }, warmupJitter: { 60 }, inventory: {
+        InventoryRead(databaseIdentity: "db", credentials: [StoredCredential(storedID: "acct", name: "Account", key: "synthetic")])
+    }, collect: { _ in GoObservation(windows: warmupQuotas(at: box.now()).data!.windows) })
+    await owner.tick(); await owner.waitForCollection()
+    let id = try #require(await owner.snapshot().accounts.first?.id)
+    try await owner.setWarmup(accountID: id, enabled: true, model: "opencode-go/cheap")
+    let before = try #require(await owner.warmupStatuses()[id])
+    await #expect(throws: Fault.self) { try await owner.warmUpNow(accountID: id, model: "openai/cheap") }
+    try await owner.warmUpNow(accountID: id, model: "opencode-go/other")
+    #expect(box.sends() == ["opencode-go/other"])
+    let after = try #require(await owner.warmupStatuses()[id])
+    #expect(after.enabled == before.enabled && after.model == before.model && after.startTime == before.startTime && after.suspended == before.suspended)
+    #expect(after.lastAttemptAt == box.now())
+    // The provider still reports an idle window, but the scheduler must not send a second message for it.
+    for step in [3.0 * 3600, 120] {
+        box.advance(step)
+        try await owner.refresh(accountIDs: [id]); await owner.waitForCollection()
+        await owner.tick(); await owner.waitForWarmup()
+    }
+    #expect(box.sends() == ["opencode-go/other"])
+    await owner.shutdown()
+}
+
 @Test func warmupStartTimeEditPreservesPauseDisabledAndInFlightSend() async throws {
     let zone = try #require(TimeZone(identifier: "America/New_York"))
     var calendar = Calendar(identifier: .gregorian)

@@ -99,7 +99,19 @@ export function useWarmups() {
       if (!activeAccounts.current.has(accountID)) void drain(accountID)
     })
   }
-  return { readings, error, saving, save }
+  async function sendNow(accountID: string, model: string) {
+    revision.current++
+    try {
+      const updated = await request<Readings>(`/api/v1/accounts/${encodeURIComponent(accountID)}/warmup/send`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model }), signal: AbortSignal.timeout(75_000),
+      })
+      setReadings(previous => previous && accountID in updated ? { ...previous, [accountID]: updated[accountID] } : updated)
+    } finally {
+      revision.current++
+      window.dispatchEvent(new Event('tally:operation'))
+    }
+  }
+  return { readings, error, saving, save, sendNow }
 }
 
 export function WarmupPreferences({ accounts, timezone, disabled, warmups }: { accounts: Account[]; timezone: string; disabled: boolean; warmups: ReturnType<typeof useWarmups> }) {
@@ -113,16 +125,19 @@ export function WarmupPreferences({ accounts, timezone, disabled, warmups }: { a
       return matches.length > 0 && <section className="warmup-provider" key={provider} aria-label={providerName(provider)}>
         <h3><span aria-hidden="true"><ProviderLogo provider={provider} color={0} /></span>{providerName(provider)}</h3>
         <div className="warmup-accounts">{matches.map(account => <WarmupAccount key={account.id} account={account} status={readings?.[account.id]} timezone={timezone} disabled={disabled || !!error}
-          save={patch => warmups.save(account.id, patch)} />)}</div>
+          save={patch => warmups.save(account.id, patch)} sendNow={model => warmups.sendNow(account.id, model)} />)}</div>
       </section>
     })}
   </div>
 }
 
-function WarmupAccount({ account, status, timezone, disabled, save }: {
+function WarmupAccount({ account, status, timezone, disabled, save, sendNow }: {
   account: Account; status: WarmupReading | undefined; timezone: string; disabled: boolean
   save: (patch: WarmupPatch) => Promise<void>
+  sendNow: (model: string) => Promise<void>
 }) {
+  const [sending, setSending] = useState(false)
+  const [sent, setSent] = useState<{ at: Date } | { error: string }>()
   const [models, setModels] = useState<WarmupModel[]>(() => modelCache.get(account.id) ?? [])
   const [selected, setSelected] = useState(status?.model ?? '')
   const [startTime, setStartTime] = useState<string | null>(status?.startTime ?? null)
@@ -181,6 +196,18 @@ function WarmupAccount({ account, status, timezone, disabled, save }: {
       void change({ enabled: true, model: selected, startTime: next })
     } else {
       setStartTimeDirty(true)
+    }
+  }
+  async function warmUpNow() {
+    setSending(true)
+    setSent(undefined)
+    try {
+      await sendNow(selected)
+      setSent({ at: new Date() })
+    } catch (failure) {
+      setSent({ error: failure instanceof Error ? failure.message : 'Could not send the warm-up.' })
+    } finally {
+      setSending(false)
     }
   }
   const unavailable = status?.unavailableReason
@@ -242,6 +269,12 @@ function WarmupAccount({ account, status, timezone, disabled, save }: {
           </>}
         </div>
       </div>
+      <div className="warmup-now">
+        <button type="button" className="quiet-button" disabled={disabled || saving || sending || loading || !!unavailable || !models.some(model => model.id === selected)}
+          aria-label={`Warm up ${providerName(account.provider)} ${account.name} now`} onClick={() => void warmUpNow()}>{sending ? 'Sending…' : 'Warm up now'}</button>
+        {sent && 'at' in sent && <span className="warmup-status" role="status">Sent at {sent.at.toLocaleTimeString(undefined, { timeZone: timezone, timeStyle: 'short' })}</span>}
+      </div>
+      {sent && 'error' in sent && <p className="note-warn" role="alert">{sent.error}</p>}
       {!status?.enabled && !error && <p className="warmup-status">Choose a model to start warming.</p>}
       {status?.needsAttention && <p className="note-warn" role="status">{status.message} <button className="quiet-button" disabled={disabled || saving || loading || !models.some(model => model.id === selected)} onClick={() => void change(startTimeDirty ? { enabled: true, model: selected, startTime } : { enabled: true, model: selected })}>Resume</button></p>}
       {status?.enabled && timestamp && <dl className="warmup-schedule"><dt>{timestamp.label}</dt><dd><time dateTime={timestamp.date}><span>{new Date(timestamp.date).toLocaleDateString(undefined, { timeZone: timezone, dateStyle: 'medium' })}</span><span>{new Date(timestamp.date).toLocaleTimeString(undefined, { timeZone: timezone, timeStyle: 'short' })}</span></time></dd></dl>}

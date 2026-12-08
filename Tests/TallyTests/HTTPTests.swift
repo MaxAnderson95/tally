@@ -29,7 +29,14 @@ private func authState(_ directory: URL) -> URL { directory.appendingPathExtensi
 
 @Test func warmupWebSettingsShareOwnerAndEnforceEligibility() async throws {
     let now = Date()
-    let owner = TallyOwner(clock: { now }, warmupModels: { credential in
+    final class Sent: @unchecked Sendable {
+        private let lock = NSLock()
+        private var models: [String] = []
+        func record(_ model: String) { lock.withLock { models.append(model) } }
+        func all() -> [String] { lock.withLock { models } }
+    }
+    let sent = Sent()
+    let owner = TallyOwner(clock: { now }, warmupSend: { sent.record($0.model) }, warmupModels: { credential in
         [WarmupModel(id: credential.provider + "/cheap", name: "Cheap")]
     }, inventory: {
         InventoryRead(databaseIdentity: "web", credentials: [StoredCredential(storedID: "five-hour", name: "Five-hour", key: "synthetic"), StoredCredential(storedID: "weekly", name: "Weekly", key: "weekly", provider: "xai")])
@@ -111,6 +118,20 @@ private func authState(_ directory: URL) -> URL { directory.appendingPathExtensi
         try await client.execute(uri: "/api/v1/accounts/\(weekly.id)/warmup", method: .put, headers: headers, body: .init(string: "{\"enabled\":true,\"model\":\"xai/cheap\"}")) { #expect($0.status == .badRequest) }
         try await client.execute(uri: path, method: .put, headers: headers, body: .init(string: "{\"enabled\":true}")) { #expect($0.status == .badRequest) }
         try await client.execute(uri: "/api/v1/accounts/missing/warmup", method: .put, headers: headers, body: .init(string: "{}")) { #expect($0.status == .notFound) }
+        // Warm up now sends once and leaves the saved settings alone.
+        let before = await owner.warmupStatuses()[eligible.id]
+        try await client.execute(uri: path + "/send", method: .post, headers: headers, body: .init(string: "{\"model\":\"opencode-go/cheap\"}")) { response in
+            #expect(response.status == .ok)
+            let readings = try Wire.decoder().decode([String: WarmupReading].self, from: Data(response.body.readableBytesView))
+            #expect(readings[eligible.id]?.enabled == false)
+            #expect(readings[eligible.id]?.startTime == nil)
+        }
+        let after = await owner.warmupStatuses()[eligible.id]
+        #expect(after?.enabled == before?.enabled && after?.model == before?.model && after?.startTime == before?.startTime)
+        #expect(sent.all() == ["opencode-go/cheap"])
+        try await client.execute(uri: path + "/send", method: .get, headers: headers) { #expect($0.status == .methodNotAllowed) }
+        try await client.execute(uri: path + "/send", method: .post, headers: headers, body: .init(string: "{\"model\":\"xai/cheap\"}")) { #expect($0.status == .badRequest) }
+        #expect(sent.all() == ["opencode-go/cheap"])
     }
     await owner.shutdown()
 }

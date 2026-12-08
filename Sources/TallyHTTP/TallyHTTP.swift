@@ -115,6 +115,14 @@ public struct TallyResponder: HTTPResponder {
             }
             if (parts.count == 6 || parts.count == 7), parts[1] == "api", parts[2] == "v1", parts[3] == "accounts", !parts[4].isEmpty, parts[5] == "warmup" {
                 _ = try await owner.account(id: String(parts[4]))
+                if parts.count == 7, parts[6] == "send" {
+                    guard request.method == .post else { return failure(.methodNotAllowed, Fault("method_not_allowed", "Use POST to send a warm-up now.")) }
+                    let buffer = try await request.body.collect(upTo: 16_384)
+                    struct Input: Decodable { var model: String }
+                    let input = try JSONDecoder().decode(Input.self, from: Data(buffer.readableBytesView))
+                    try await owner.warmUpNow(accountID: String(parts[4]), model: input.model)
+                    return try json(await owner.warmupReadings())
+                }
                 if parts.count == 7 {
                     guard parts[6] == "models" else { return failure(.notFound, Fault("not_found", "API route not found.")) }
                     guard request.method == .get else { return failure(.methodNotAllowed, Fault("method_not_allowed", "Use GET to load models.")) }
@@ -218,7 +226,7 @@ public struct TallyResponder: HTTPResponder {
             switch fault.code {
             case "invalid_request", "warmup_model", "warmup_unnecessary", "warmup_start_time": status = .badRequest
             case "account_not_found", "operation_not_found": status = .notFound
-            case "operation_conflict", "account_blocked", "account_switch_busy", "account_changed": status = .conflict
+            case "operation_conflict", "account_blocked", "account_switch_busy", "account_changed", "warmup_busy": status = .conflict
             default: status = .serviceUnavailable
             }
             return failure(status, fault)

@@ -199,6 +199,9 @@ private struct WarmupSettings: View {
     @State private var pendingSave: PendingSave?
     @State private var saveTask: Task<Void, Never>?
     @State private var error: String?
+    @State private var sending = false
+    @State private var sentAt: Date?
+    @State private var sendError: String?
 
     private struct PendingSave {
         var full: (enabled: Bool, model: String)?
@@ -276,6 +279,17 @@ private struct WarmupSettings: View {
                         .buttonStyle(QuietButtonStyle())
                         .disabled(saving || quotaUnavailable)
                     }
+                }
+                HStack(spacing: 8) {
+                    Button(sending ? "Sending…" : "Warm up now") { Task { await warmUpNow() } }
+                        .buttonStyle(QuietButtonStyle())
+                        .disabled(saving || sending || loading || quotaUnavailable || !models.contains(where: { $0.id == selected }))
+                    if let sentAt {
+                        Text("Sent at \(sentAt.formatted(date: .omitted, time: .shortened))").font(.system(size: 11)).foregroundStyle(Palette.dust)
+                    }
+                }
+                if let sendError {
+                    Text(sendError).font(.system(size: 11)).foregroundStyle(Palette.ember).fixedSize(horizontal: false, vertical: true)
                 }
                 if let error {
                     HStack(alignment: .top) {
@@ -368,6 +382,17 @@ private struct WarmupSettings: View {
         } catch is CancellationError { }
         catch let fault as Fault { error = fault.message }
         catch { self.error = "Could not load models from the provider." }
+    }
+
+    private func warmUpNow() async {
+        sending = true; sentAt = nil; sendError = nil
+        defer { sending = false }
+        do {
+            try await runtime.owner.warmUpNow(accountID: account.id, model: selected)
+            sentAt = Date()
+        } catch let fault as Fault { sendError = fault.message }
+        catch { sendError = "Could not send the warm-up." }
+        runtime.warmups = await runtime.owner.warmupStatuses()
     }
 
     private func enqueueSave(_ next: PendingSave) {

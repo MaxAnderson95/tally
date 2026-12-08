@@ -293,7 +293,7 @@ public actor TallyOwner {
         guard !stopping, let namespace = databaseIdentity, let credential = credentials[accountID] else {
             throw Fault("inventory_unavailable", "Refresh Account inventory before configuring warm-up.")
         }
-        guard !enabled || (model.hasPrefix(credential.provider + "/") && model.count > credential.provider.count + 1 && !model.contains(where: { $0.isWhitespace })) else {
+        guard !enabled || Self.isWarmupModel(model, provider: credential.provider) else {
             throw Fault("warmup_model", "Choose a model belonging to this Account's provider.")
         }
         if case let .some(candidate) = startTime, let candidate, WarmupStatus.parseStartTime(candidate) == nil {
@@ -332,6 +332,44 @@ public actor TallyOwner {
         do { try store.save(); storageError = nil }
         catch { store.state.namespaces[namespace]?.warmups = previous; throw error }
         if !startTimeOnly && warmingAccount == accountID { warmupTask?.cancel() }
+    }
+
+    private static func isWarmupModel(_ model: String, provider: String) -> Bool {
+        model.hasPrefix(provider + "/") && model.count > provider.count + 1 && !model.contains(where: { $0.isWhitespace })
+    }
+
+    /// Sends one warm-up message immediately. Warm-up settings stay unchanged; only the attempt time is recorded.
+    public func warmUpNow(accountID: String, model: String) async throws {
+        guard !stopping, inventory.error == nil, let namespace = databaseIdentity, let credential = credentials[accountID] else {
+            throw Fault("inventory_unavailable", "Refresh Account inventory before sending a warm-up.")
+        }
+        guard Self.isWarmupModel(model, provider: credential.provider) else {
+            throw Fault("warmup_model", "Choose a model belonging to this Account's provider.")
+        }
+        guard warmupTask == nil else { throw Fault("warmup_busy", "A warm-up message is already sending. Try again shortly.") }
+        guard redemptions.block(accountID: accountID, target: credential.evidence) == nil else {
+            throw Fault("warmup_busy", "Wait for the pending reset operation to finish.")
+        }
+        let request = WarmupRequest(credential: try warmupCredential(accountID: accountID), model: model, prompt: WarmupStatus.prompts.randomElement()!)
+        let runner = warmupRunner, send = warmupSend
+        let sending = Task {
+            if let send { try await send(request) } else { try await runner.send(request) }
+        }
+        // Holding the shared slot keeps the scheduler from sending a second message for the same window.
+        warmingAccount = accountID
+        warmupTask = Task { await withTaskCancellationHandler { _ = await sending.result } onCancel: { sending.cancel() } }
+        let result = await sending.result
+        warmupTask = nil; warmingAccount = nil
+        if case .success = result, databaseIdentity == namespace, var value = store.state.namespaces[namespace]?.warmups?[accountID] {
+            // The scheduler waits five hours after an attempt, so it will not resend before the new quota reading arrives.
+            value.lastAttemptAt = clock()
+            store.state.namespaces[namespace]?.warmups?[accountID] = value
+            persist()
+        }
+        if !stopping { _ = try? refresh(accountIDs: [accountID], automatic: false) }
+        if case let .failure(error) = result {
+            throw error as? Fault ?? Fault("warmup_interrupted", "Warm-up was interrupted before the provider confirmed it.")
+        }
     }
 
     private func prepareWarmupSchedule(_ value: inout WarmupStatus, accountID: String, credential: StoredCredential) {
