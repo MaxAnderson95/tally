@@ -331,6 +331,9 @@ private func warmupQuotas(at now: Date, used: Double = 0, reset: Date? = nil) ->
     try await restarted.refresh(accountIDs: [id]); await restarted.waitForCollection()
     await restarted.tick(); await restarted.waitForWarmup()
     #expect(box.sends() == 1)
+    box.set(local(2026, 6, 10, 4, 2))
+    await restarted.tick(); await restarted.waitForCollection()
+    #expect(await restarted.snapshot().accounts.first?.groups.quotas.observedAt == box.now())
 
     // Clearing startTime back to nil ("Any time") persists via setWarmupStartTime.
     try await restarted.setWarmupStartTime(accountID: id, startTime: nil)
@@ -362,6 +365,9 @@ private func warmupQuotas(at now: Date, used: Double = 0, reset: Date? = nil) ->
     let after = try #require(await owner.warmupStatuses()[id])
     #expect(after.enabled == before.enabled && after.model == before.model && after.startTime == before.startTime && after.suspended == before.suspended)
     #expect(after.lastAttemptAt == box.now())
+    box.advance(60)
+    await owner.tick(); await owner.waitForCollection()
+    #expect(await owner.snapshot().accounts.first?.groups.quotas.observedAt == box.now())
     // The provider still reports an idle window, but the scheduler must not send a second message for it.
     for step in [3.0 * 3600, 120] {
         box.advance(step)
@@ -2115,11 +2121,12 @@ private final class SchedulingScenario: @unchecked Sendable {
     func call(_ key: String) throws {
         try lock.withLock { counts[key, default: 0] += 1; if let fault = failures[key] { throw fault } }
     }
-    func owner(storage: URL? = nil) -> TallyOwner {
+    func owner(storage: URL? = nil, accountAReset: Date? = nil) -> TallyOwner {
         TallyOwner(clock: { self.now() }, storageURL: storage, inventory: { self.inventory() }, scanActivity: { _ in try self.call("activity"); return ActivityScan(databaseIdentity: "db", rows: []) }, collect: { key in
             try self.call(key)
+            let reset = (key == "a" ? accountAReset : nil) ?? self.now().addingTimeInterval(9_000)
             return GoObservation(windows: [QuotaWindow(id: "rolling", label: "5-hour", cadence: "rolling", durationSeconds: 18_000,
-                                                       durationSource: "verified_mapping", usedPercent: 20, resetAt: self.now().addingTimeInterval(9_000))])
+                                                       durationSource: "verified_mapping", usedPercent: 20, resetAt: reset)])
         })
     }
 }
@@ -2192,6 +2199,23 @@ private final class SchedulingScenario: @unchecked Sendable {
         #expect(!fault.message.contains("private-token"))
     }
     #expect(!Fault.connection(NSError(domain: "private-token", code: 1), provider: "Fixture").message.contains("private-token"))
+}
+
+@Test(arguments: [30, 90]) func quotaResetAdvancesOnlyTheAffectedCollection(resetAfter: Int) async {
+    let scenario = SchedulingScenario()
+    let start = scenario.now()
+    let owner = scenario.owner(accountAReset: start.addingTimeInterval(Double(resetAfter)))
+    await owner.tick(); await owner.waitForCollection()
+    let delay = Double(max(resetAfter, 60))
+    #expect(await owner.snapshot().accounts[0].groups.quotas.nextAttemptAt == start.addingTimeInterval(delay))
+    scenario.advance(delay - 1)
+    await owner.tick(); await owner.waitForCollection()
+    #expect(scenario.count("a") == 1)
+    scenario.advance(1)
+    await owner.tick(); await owner.waitForCollection()
+    #expect(scenario.count("a") == 2 && scenario.count("b") == 1 && scenario.count("activity") == 1)
+    // The provider repeated the same reset; resume normal polling.
+    #expect(await owner.snapshot().accounts[0].groups.quotas.nextAttemptAt == scenario.now().addingTimeInterval(120))
 }
 
 @Test func controlledCadenceWakeMinimumAndRefreshValidation() async throws {

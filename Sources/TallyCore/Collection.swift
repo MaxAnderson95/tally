@@ -86,10 +86,24 @@ struct AttemptPolicy: Codable, Sendable {
         lastAttemptAt = now; nextAttemptAt = nil
     }
 
-    mutating func finish(at now: Date, fault: Fault?, credential: String? = nil) -> Fault? {
+    mutating func requestFollowUp(at now: Date) {
+        guard blockedCredential == nil else { return }
+        nextAttemptAt = decision(at: now, automatic: false)?.nextAttemptAt ?? now
+    }
+
+    mutating func finish(at now: Date, fault: Fault?, credential: String? = nil, quotaWindows: [QuotaWindow] = []) -> Fault? {
         guard var fault else {
             failures = 0; cooldownUntil = nil; blockedCredential = nil
-            nextAttemptAt = now.addingTimeInterval(120)
+            // start clears the deadline. A deadline set during the read requests a follow-up.
+            var next = min(now.addingTimeInterval(120), max(now, nextAttemptAt ?? .distantFuture))
+            if let start = lastAttemptAt {
+                // A request started at or after a reset already checked that boundary.
+                let resets = quotaWindows.compactMap(\.resetAt).filter { $0 > start }
+                if let reset = resets.min() {
+                    next = min(next, max(reset, start.addingTimeInterval(Self.attemptFloor), now))
+                }
+            }
+            nextAttemptAt = next
             return nil
         }
         failures = min(max(failures, 0), 3) + 1

@@ -366,7 +366,8 @@ public actor TallyOwner {
             store.state.namespaces[namespace]?.warmups?[accountID] = value
             persist()
         }
-        if !stopping { _ = try? refresh(accountIDs: [accountID], automatic: false) }
+        if case .success = result, databaseIdentity == namespace { requestPostWarmupQuotas(accountID: accountID) }
+        if !stopping, databaseIdentity == namespace { _ = try? refresh(accountIDs: [accountID], automatic: false) }
         if case let .failure(error) = result {
             throw error as? Fault ?? Fault("warmup_interrupted", "Warm-up was interrupted before the provider confirmed it.")
         }
@@ -420,6 +421,7 @@ public actor TallyOwner {
 
     private func finishWarmup(accountID: String, namespace: String, revision: String, fault: Fault?) {
         warmupTask = nil; warmingAccount = nil
+        if fault == nil, databaseIdentity == namespace { requestPostWarmupQuotas(accountID: accountID) }
         guard databaseIdentity == namespace,
               var value = store.state.namespaces[namespace]?.warmups?[accountID], value.revision == revision else { return }
         if value.enabled {
@@ -430,6 +432,18 @@ public actor TallyOwner {
         store.state.namespaces[namespace]?.warmups?[accountID] = value
         persist()
         if !stopping { _ = try? refresh(accountIDs: [accountID], automatic: false) }
+    }
+
+    private func requestPostWarmupQuotas(accountID: String) {
+        guard !stopping, let credential = credentials[accountID],
+              let index = accounts.firstIndex(where: { $0.id == accountID }) else { return }
+        for job in collections(credential) where job.groups.contains(.quotas) {
+            var policy = attempts[accountID]?[job.id] ?? AttemptPolicy()
+            policy.requestFollowUp(at: clock())
+            attempts[accountID, default: [:]][job.id] = policy
+            let refreshing = tasks[JobKey(account: accountID, job: job.id)] != nil
+            for group in job.groups { group.update(&accounts[index].groups, next: policy.nextAttemptAt, refreshing: refreshing) }
+        }
     }
 
     public func setDatabasePath(_ path: String) throws {
@@ -852,8 +866,9 @@ public actor TallyOwner {
         var policy = attempts[key.account]?[key.job] ?? AttemptPolicy()
         switch result {
         case .success(let observations):
-            _ = policy.finish(at: now, fault: nil)
             for observation in observations { observation.apply(to: &accounts[index].groups, at: now) }
+            let windows = groups.contains(.quotas) ? accounts[index].groups.quotas.data?.windows : nil
+            _ = policy.finish(at: now, fault: nil, quotaWindows: windows ?? [])
             for group in groups { group.update(&accounts[index].groups, next: policy.nextAttemptAt) }
         case .failure(let error):
             let fault = policy.finish(at: now, fault: error as? Fault ?? Fault("provider_unavailable", "Provider collection failed."), credential: credential)
