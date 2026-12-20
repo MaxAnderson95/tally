@@ -12,8 +12,8 @@ cp -R .build/arm64-apple-macosx/release/Tally_TallyCore.bundle "$app/Contents/Re
 rm -rf "$app/Contents/Resources/Web"
 cp -R web/dist "$app/Contents/Resources/Web"
 cp assets/Tally.icns "$app/Contents/Resources/Tally.icns"
-version="${TALLY_VERSION:-0.1.0}"
-revision="$(git rev-parse --short HEAD)-$(date -u +%Y%m%d%H%M%S)"
+version="${APP_VERSION:-0.0.0}"
+build="$(date -u +%Y%m%d%H%M%S)"
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -24,7 +24,7 @@ cat > "$app/Contents/Info.plist" <<EOF
 <key>CFBundleIconFile</key><string>Tally</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
-<key>CFBundleVersion</key><string>$revision</string>
+<key>CFBundleVersion</key><string>$build</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>LSUIElement</key><true/>
 </dict></plist>

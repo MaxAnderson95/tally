@@ -20,7 +20,7 @@ Tally is a macOS menu bar app that tracks your Anthropic, OpenAI, OpenCode Go, a
 
 You need an Apple Silicon Mac on macOS 26 or newer, and [OpenCode](https://opencode.ai) with at least one subscription account signed in.
 
-1. Download `Tally-v0.1.0-macos-arm64.zip` from the [latest release](https://github.com/MaxAnderson95/tally/releases/latest).
+1. Download `Tally-<version>-macos-arm64.zip` (for example `Tally-v1.2.0-macos-arm64.zip`) from the [latest release](https://github.com/MaxAnderson95/tally/releases/latest).
 2. Unzip it and drag `Tally.app` into `~/Applications` or `/Applications`.
 3. Open it. Release builds are signed with Developer ID and notarized by Apple, so macOS opens them without a warning.
 
