@@ -97,3 +97,6 @@ jobs:
         run: |
           bash scripts/build-app.sh
           codesign --verify --deep --strict build/Tally.app
+
+      - name: Build disk image
+        run: bash scripts/build-dmg.sh build/Tally.app build/Tally.dmg

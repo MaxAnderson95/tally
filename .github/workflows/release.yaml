@@ -149,11 +149,64 @@ jobs:
           echo "$assessment"
           grep -q 'source=Notarized Developer ID' <<<"$assessment"
 
-      - name: Package app
+      - name: Build the disk image
         env:
           TAG: ${{ github.ref_name }}
         shell: bash
-        run: ditto -c -k --sequesterRsrc --keepParent build/Tally.app "build/Tally-${TAG}-macos-arm64.zip"
+        run: bash scripts/build-dmg.sh build/Tally.app "build/Tally-${TAG}-macos-arm64.dmg"
+
+      - name: Sign, notarize and staple the disk image
+        env:
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ vars.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ vars.APP_STORE_CONNECT_API_ISSUER_ID }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          dmg="build/Tally-${TAG}-macos-arm64.dmg"
+          key="$RUNNER_TEMP/notary-key.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printenv APP_STORE_CONNECT_API_KEY > "$key")
+          codesign --force --sign "$CODESIGN_IDENTITY" --timestamp "$dmg"
+          credentials=(--key "$key" --key-id "$APP_STORE_CONNECT_API_KEY_ID" --issuer "$APP_STORE_CONNECT_API_ISSUER_ID")
+          result="$(xcrun notarytool submit "$dmg" "${credentials[@]}" --wait --timeout 1h --output-format json)" || true
+          id="$(jq -r '.id // empty' <<<"$result")"
+          status="$(jq -r '.status // empty' <<<"$result")"
+          if [[ "$status" != Accepted ]]; then
+            echo "::error::Disk image notarization did not succeed (status: ${status:-none})"
+            echo "$result"
+            [[ -z "$id" ]] || xcrun notarytool log "$id" "${credentials[@]}" || true
+            exit 1
+          fi
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          assessment="$(spctl -a -t open --context context:primary-signature -vv "$dmg" 2>&1)"
+          echo "$assessment"
+          grep -q 'source=Notarized Developer ID' <<<"$assessment"
+
+      - name: Verify the disk image contents
+        env:
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          mount="$RUNNER_TEMP/dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "build/Tally-${TAG}-macos-arm64.dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          shopt -s dotglob nullglob
+          entries=("$mount"/*)
+          names="${entries[*]##*/}"
+          if [[ "$names" != 'Applications Tally.app' ]]; then
+            echo "::error::The disk image root must hold exactly Applications and Tally.app, found: $names"
+            exit 1
+          fi
+          if [[ ! -L "$mount/Applications" || "$(readlink "$mount/Applications")" != /Applications ]]; then
+            echo "::error::Applications in the disk image is not a link to /Applications"
+            exit 1
+          fi
+          codesign --verify --strict --deep --verbose=2 "$mount/Tally.app"
+          assessment="$(spctl -a -vv "$mount/Tally.app" 2>&1)"
+          echo "$assessment"
+          grep -q 'source=Notarized Developer ID' <<<"$assessment"
 
       - name: Sign the update for Sparkle
         id: sparkle
@@ -162,7 +215,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         shell: bash
         run: |
-          archive="build/Tally-${TAG}-macos-arm64.zip"
+          archive="build/Tally-${TAG}-macos-arm64.dmg"
           plist=build/Tally.app/Contents/Info.plist
           key="$RUNNER_TEMP/sparkle.key"
           trap 'rm -f "$key"' EXIT
@@ -181,7 +234,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tally-macos-arm64
-          path: build/Tally-*-macos-arm64.zip
+          path: build/Tally-*-macos-arm64.dmg
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -222,7 +275,7 @@ jobs:
           if [[ "$PRERELEASE" == true ]]; then
             args+=(--prerelease --latest=false)
           fi
-          asset="Tally-${TAG}-macos-arm64.zip"
+          asset="Tally-${TAG}-macos-arm64.dmg"
           (cd dist && sha256sum "$asset" > SHA256SUMS)
           gh release create "$TAG" "dist/$asset" dist/SHA256SUMS "${args[@]}"
 
@@ -235,7 +288,7 @@ jobs:
           TAG: ${{ github.ref_name }}
           APP_NAME: Tally
           FEED_URL: https://tally.maxanderson.tech/updates/macos/appcast.xml
-          ASSET: Tally-${{ github.ref_name }}-macos-arm64.zip
+          ASSET: Tally-${{ github.ref_name }}-macos-arm64.dmg
           APP_VERSION: ${{ needs.build.outputs.version }}
           BUNDLE_VERSION: ${{ needs.build.outputs.bundle_version }}
           MINIMUM_SYSTEM_VERSION: ${{ needs.build.outputs.minimum_system_version }}
