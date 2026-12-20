@@ -78,9 +78,7 @@ public struct ActivitySource: Codable, Sendable, Equatable {
         "API-equivalent estimates use dated standard synchronous/global reference-token rates, not subscription charges, historical bills, quota consumption, savings or actual fees. Non-token fees are excluded. Recorded cost never substitutes for an estimate.",
         "Anthropic writes use verified 5m/1h bounds; Go DeepSeek uses off-peak/peak bounds, without inferred duration or server pricing time. Partial bounds cover priced components only and do not bound all activity. Negative historical components invalidate pricing reconstruction; signed records remain visible and unpriced."
     ]
-    @Null public var firstRetainedAt: Date?
     @Null public var lastRetainedAt: Date?
-    public var populatedDays: Int
 }
 public struct ActivityPricing: Codable, Sendable, Equatable {
     public var revision = ActivityPrices.bundled?.revision ?? "bundle-unavailable"
@@ -147,9 +145,8 @@ struct ActivityScan: Sendable {
         func day(_ offset: Int) -> Date { calendar.date(byAdding: .day, value: offset, to: today)! }
         let formatter = DateFormatter(); formatter.calendar = calendar; formatter.timeZone = timezone
         formatter.locale = Locale(identifier: "en_US_POSIX"); formatter.dateFormat = "yyyy-MM-dd"
-        let retained = rows.filter { $0.created < cutoff && providerOrder.contains($0.provider) }
-        let source = ActivitySource(namespaceId: namespace, firstRetainedAt: retained.map(\.created).min(),
-                                    lastRetainedAt: retained.map(\.created).max(), populatedDays: Set(retained.map { formatter.string(from: $0.created) }).count)
+        let retained = rows.filter { $0.created >= day(-29) && $0.created < cutoff && providerOrder.contains($0.provider) }
+        let source = ActivitySource(namespaceId: namespace, lastRetainedAt: retained.map(\.created).max())
         let days = (-29...0).map { offset in
             let start = day(offset), end = min(day(offset + 1), cutoff)
             return ActivityDay(date: formatter.string(from: start), startAt: start, endAt: end, selected: false,

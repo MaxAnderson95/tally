@@ -73,7 +73,7 @@ export const ActivityResponse = object({
   status: Status,
   activity: group(object({
     range: Range, startAt: text, endAt: text, timezone: text,
-    source: object({ namespaceId: text, schemaRevision: text, attribution: z.literal('provider_local_database'), partialHistory: z.literal(true), qualifications: z.array(text), firstRetainedAt: nullableText, lastRetainedAt: nullableText, populatedDays: number }),
+    source: object({ namespaceId: text, schemaRevision: text, attribution: z.literal('provider_local_database'), partialHistory: z.literal(true), qualifications: z.array(text), lastRetainedAt: nullableText }),
     pricing: object({ revision: text, observedOn: text, digest: text, basis: z.literal('standard_global_api_equivalent') }),
     totals: Aggregate,
     providers: z.array(object({ provider: Provider, label: text, totals: Aggregate, models: z.array(object({ modelId: text, totals: Aggregate })) })),

@@ -41,6 +41,17 @@ struct InventoryNamespace: Codable {
     var activity: [String: Group<ActivityData>]? = nil
     var warmups: [String: WarmupStatus]? = nil
     var warmupAccountsByCredential: [String: String]? = nil
+
+    static let retainedAbsentRecords = 20
+
+    /// Rotating both OAuth tokens between inventory reads strands the previous record, which no later
+    /// credential can match. Only the newest absent records are worth keeping for a returning credential.
+    mutating func pruneAbsentRecords() {
+        let absent = records.indices.filter { !records[$0].present }
+        guard absent.count > Self.retainedAbsentRecords else { return }
+        let dropped = Set(absent.dropLast(Self.retainedAbsentRecords))
+        records = records.indices.filter { !dropped.contains($0) }.map { records[$0] }
+    }
 }
 
 struct AccountIdentityStore {
@@ -69,6 +80,7 @@ struct AccountIdentityStore {
         state = loaded
         loadError = failure
         for key in state.namespaces.keys {
+            state.namespaces[key]!.pruneAbsentRecords()
             for index in state.namespaces[key]!.records.indices {
                 state.namespaces[key]!.records[index].account.groups.restoreStale()
             }
