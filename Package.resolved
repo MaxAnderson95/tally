@@ -1,5 +1,5 @@
 {
-  "originHash" : "4d43aec1c115f8946f63cdedce66b2e9d70536a75735ff283192db5a4f6955a3",
+  "originHash" : "3d5cf063995f1077b0c5f4e9cc503b3726412f3cb92ee8982b6753230cb06483",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -16,6 +16,15 @@
       "location" : "https://github.com/hummingbird-project/hummingbird.git",
       "state" : {
         "revision" : "80b4445a88503fc6c8062ec40631eb7f9d93b837"
+      }
+    },
+    {
+      "identity" : "sparkle",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sparkle-project/Sparkle",
+      "state" : {
+        "revision" : "bef2743ccad93e1c04e70c44cd80252d90d2637f",
+        "version" : "2.11.0"
       }
     },
     {

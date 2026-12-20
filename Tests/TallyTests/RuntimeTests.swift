@@ -917,6 +917,7 @@ private final class DisplayClock: @unchecked Sendable {
     guard let output = ProcessInfo.processInfo.environment["TALLY_PRESENTATION_OUTPUT"] else { return }
     _ = NSApplication.shared
     let runtime = Runtime(owner: ResetScenario().owner())
+    let updater = Updater(startingUpdater: false)
     var snapshot = try Wire.decoder().decode(AccountsResponse.self, from: fixture("accounts"))
     let base = snapshot.accounts[0]
     let now = Date()
@@ -968,8 +969,8 @@ private final class DisplayClock: @unchecked Sendable {
     }
     for dark in [false, true] {
         let suffix = dark ? "dark" : "light"
-        try capture(Dashboard(runtime: runtime, showSettings: {}), width: 360, height: 650, name: "native-360-\(suffix)", dark: dark)
-        try capture(TallySettings(runtime: runtime), width: 520, height: 560, name: "settings-\(suffix)", dark: dark)
+        try capture(Dashboard(runtime: runtime, updater: updater, showSettings: {}, dismiss: {}), width: 360, height: 650, name: "native-360-\(suffix)", dark: dark)
+        try capture(TallySettings(runtime: runtime, updater: updater), width: 520, height: 560, name: "settings-\(suffix)", dark: dark)
         var paced = QuotaWindow(id: "weekly", label: "Weekly", cadence: "weekly", durationSeconds: 604_800, durationSource: "provider", usedPercent: 31, resetAt: now.addingTimeInterval(449_280))
         paced.derive(at: now, groupStale: false)
         var healthy = paced
@@ -1010,12 +1011,12 @@ private final class DisplayClock: @unchecked Sendable {
     }
     for index in snapshot.accounts.indices { snapshot.accounts[index].pinned = false; snapshot.accounts[index].pinOrder = nil }
     runtime.snapshot = snapshot
-    try capture(Dashboard(runtime: runtime, showSettings: {}), width: 360, height: 650, name: "native-unpinned", dark: false)
+    try capture(Dashboard(runtime: runtime, updater: updater, showSettings: {}, dismiss: {}), width: 360, height: 650, name: "native-unpinned", dark: false)
     let fallback = NSHostingView(rootView: MenuPins(runtime: runtime))
     #expect(fallback.fittingSize.width < 50)
     snapshot.accounts = []
     runtime.snapshot = snapshot
-    try capture(Dashboard(runtime: runtime, showSettings: {}), width: 360, height: 650, name: "native-empty", dark: true)
+    try capture(Dashboard(runtime: runtime, updater: updater, showSettings: {}, dismiss: {}), width: 360, height: 650, name: "native-empty", dark: true)
 }
 
 @Test @MainActor func nativeQuotaWarningInteraction() async throws {

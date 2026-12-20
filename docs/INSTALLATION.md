@@ -1,4 +1,4 @@
-# Installation and manual updates
+# Installation and updates
 
 Tally requires Apple Silicon and macOS 26 or newer. The app contains its native executable, reviewed pricing and logo resources, and matching compiled web assets. It needs neither Node nor a second Tally process at runtime. OpenCode owns authentication; it need not remain running for Tally to read its database.
 
@@ -23,6 +23,8 @@ Pushing an annotated SemVer tag with a `v` prefix, such as `v1.2.3` (`git tag -a
 
 The macOS 26 job uses Xcode 26.6 and Node 22. It checks the signing credentials before building, imports the Developer ID certificate into a temporary keychain, and runs the app build script with `APP_VERSION` set to the tag's version without any prerelease or build suffix (`v1.2.3-rc.1` gives `1.2.3`), which signs the app with the Developer ID Application identity. It then submits the app to Apple's notary service, staples the ticket, checks that Gatekeeper accepts it as notarized Developer ID, archives it with `ditto`, and deletes the temporary keychain. A separate Ubuntu job downloads the archive and creates a GitHub release with generated notes, a `Tally-<tag>-macos-arm64.zip` asset such as `Tally-v1.2.3-macos-arm64.zip`, and a `SHA256SUMS` file covering it. Only the release job has repository write permission. Release builds require Apple Silicon and macOS 26 or newer.
 
+The macOS job also signs the zip with Sparkle's `sign_update` and verifies the signature. For a stable release, the Ubuntu job renders the generated notes to HTML, writes `appcast.xml` with `scripts/appcast.sh`, and attaches it to the release (`SHA256SUMS` does not list it), and it dispatches `.github/workflows/pages.yaml` on `main`, which publishes `site/` and that appcast to `https://tally.maxanderson.tech/updates/macos/appcast.xml`, the feed installed copies poll. Prereleases never reach the feed.
+
 ### Release signing
 
 The release workflow fails in its first seconds unless the repository has these secrets and variables:
@@ -34,6 +36,7 @@ The release workflow fails in its first seconds unless the repository has these 
 | secret | `APP_STORE_CONNECT_API_KEY` | The text of the App Store Connect API `.p8` key |
 | variable | `APP_STORE_CONNECT_API_KEY_ID` | The key's Key ID |
 | variable | `APP_STORE_CONNECT_API_ISSUER_ID` | The Issuer ID |
+| secret | `SPARKLE_ED_PRIVATE_KEY` | The Sparkle EdDSA private key, as exported by `generate_keys -x` |
 
 ## First launch and settings
 
@@ -64,7 +67,7 @@ Release builds are signed with Developer ID and notarized, so Gatekeeper opens a
 
 Builds before Developer ID signing used the bundle identifier `net.maxanderson.tally`; current builds use `tech.maxanderson.tally`. The first launch of a current build moves the old preferences domain and Keychain items to the new name and deletes the old copies. macOS asks once for each Keychain item, because the old ad-hoc build owns it; choose Always Allow. That launch also registers launch at login again under the new identifier, so a login item turned off before upgrading needs to be turned off again in Settings. System Settings > General > Login Items can still list the old registration; remove it there if it appears.
 
-For an update, Quit Tally and replace the complete `Tally.app` at the same installed path, then open it. Do not replace only the executable or Web directory. Keep `~/Library/Application Support/Tally` and app preferences: these retain identity/pins, readings, stable port and durable command history. Browsers reload when the returned app-build identity changes. Refresh or open the page again if the app is unavailable during replacement. The companion is separately packed and installed according to `companion/README.md`; API major 1 accepts additive fields and does not require matching release numbers.
+Sparkle installs updates from the release feed (see the README). For a manual update, Quit Tally and replace the complete `Tally.app` at the same installed path, then open it. Do not replace only the executable or Web directory. Keep `~/Library/Application Support/Tally` and app preferences: these retain identity/pins, readings, stable port and durable command history. Browsers reload when the returned app-build identity changes. Refresh or open the page again if the app is unavailable during replacement. The companion is separately packed and installed according to `companion/README.md`; API major 1 accepts additive fields and does not require matching release numbers.
 
 ## Tested environment
 

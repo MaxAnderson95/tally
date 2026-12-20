@@ -7,6 +7,7 @@ enum SettingsSection: Hashable { case menuBar, warmup, general }
 
 struct TallySettings: View {
     @ObservedObject var runtime: Runtime
+    @Bindable var updater: Updater
     @State var section = SettingsSection.menuBar
     private var accounts: [Account] { runtime.snapshot?.accounts ?? [] }
 
@@ -90,6 +91,29 @@ struct TallySettings: View {
                 }
             }.padding(14)
         }
+        SettingsPanel(title: "Updates") {
+            HStack {
+                Text("Version \(appVersion)").fontWeight(.semibold)
+                Spacer()
+                Button("Check Now") { updater.checkForUpdates() }
+                    .buttonStyle(QuietButtonStyle()).disabled(!updater.canCheckForUpdates)
+            }.padding(14)
+            Divider().overlay(Palette.line)
+            Toggle(isOn: $updater.checksAutomatically) {
+                Text("Check for updates automatically").fontWeight(.semibold)
+            }
+            .toggleStyle(TallySwitch()).padding(14)
+            Divider().overlay(Palette.line)
+            Toggle(isOn: $updater.installsAutomatically) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Install updates automatically").fontWeight(.semibold)
+                    Text("Downloads updates in the background and installs them when Tally quits.")
+                        .font(.system(size: 11)).foregroundStyle(Palette.dust)
+                }
+            }
+            .toggleStyle(TallySwitch()).padding(14)
+            .disabled(!updater.checksAutomatically)
+        }
         SettingsPanel(title: "OpenCode", footer: "Manage account names and sign-in in OpenCode.") {
             SettingsField(label: "Database", text: $runtime.databasePath).padding(14)
         }
@@ -107,6 +131,10 @@ struct TallySettings: View {
             Button("Save changes") { Task { await runtime.saveSettings() } }.buttonStyle(QuietButtonStyle(prominent: true))
         }
     }
+}
+
+private var appVersion: String {
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
 }
 
 private struct SettingsPanel<Content: View>: View {
