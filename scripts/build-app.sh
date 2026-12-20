@@ -47,6 +47,10 @@ sign=(codesign --force --options runtime --sign "$identity")
 "${sign[@]}" "$sparkle/Versions/B/Autoupdate"
 "${sign[@]}" "$sparkle/Versions/B/Updater.app"
 "${sign[@]}" "$sparkle"
-"${sign[@]}" "$app"
+# Library validation only loads a framework signed with the app's own Team ID, and an ad-hoc signature has none,
+# so an ad-hoc app would fail in dyld before main. A release signs both with the Developer ID and keeps validation.
+app_sign=("${sign[@]}")
+[[ "$identity" != - ]] || app_sign+=(--entitlements scripts/ad-hoc.entitlements)
+"${app_sign[@]}" "$app"
 codesign --verify --strict "$app"
 printf '%s\n' "$app"
