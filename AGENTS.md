@@ -26,3 +26,17 @@ Before triaging, read `docs/agents/triage-labels.md` for the five default labels
 ### Domain docs
 
 Before exploring or designing, read `docs/agents/domain.md` for the single-context domain-doc rules.
+
+## Sparkle updates
+
+`Sources/TallyApp/Updater.swift` wraps Sparkle's `SPUStandardUpdaterController`. Tally has no Dock icon, so it opts into Sparkle's gentle reminders: Sparkle shows a scheduled update alert only when it can take focus, and otherwise the popover footer shows "Update to X.Y.Z". Settings > General > Updates has Check Now, the installed version, and the automatic check and install switches.
+
+Changing these strands every installed copy on its current version, because each copy polls this feed and verifies updates against this key:
+
+- `SUFeedURL` `https://tally.maxanderson.tech/updates/macos/appcast.xml` and `SUPublicEDKey` in `scripts/build-app.sh`. The private half is the `SPARKLE_ED_PRIVATE_KEY` repository secret, shared by all of Max's Mac apps.
+
+`scripts/build-app.sh` embeds `Sparkle.framework` in `Contents/Frameworks` without its XPC services, which only sandboxed apps use, adds the `@executable_path/../Frameworks` rpath, and signs Sparkle's `Autoupdate` and `Updater.app`, then the framework, then the app. Do not sign with `--deep`.
+
+For a stable release, `.github/workflows/release.yaml` also checks for `SPARKLE_ED_PRIVATE_KEY`, signs the zip with Sparkle's `sign_update` (from the Swift package's artifacts, so it matches the linked Sparkle), renders the generated notes to HTML through GitHub's markdown API, writes `appcast.xml` with `scripts/appcast.sh`, attaches it to the release, and runs `gh workflow run pages.yaml --ref main` (the publishing job has `actions: write` for this) to publish it. Sparkle compares `CFBundleVersion`, which is why it must keep increasing. Prereleases never reach the feed.
+
+`site/` is the static site at `https://tally.maxanderson.tech`, deployed by `pages.yaml`. `/` is a placeholder kept free for a landing page; `/updates/macos/appcast.xml` is added at deploy time from the latest release. `pages.yaml` also runs on pushes to `site/` on `main`, republishing the latest release's appcast with the new site. GitHub Pages serves only deployments from `main`: a deployment from a tag reports success while the site keeps the last `main` deployment, so never call `pages.yaml` as a reusable workflow from the release. Its deploy job skips any ref other than `main`, and the repository's `github-pages` environment allows deployments from `main` only.

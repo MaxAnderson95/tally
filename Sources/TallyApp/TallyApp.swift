@@ -292,7 +292,9 @@ enum DashboardView: Hashable { case accounts, activity }
 
 struct Dashboard: View {
     @ObservedObject var runtime: Runtime
+    let updater: Updater
     let showSettings: () -> Void
+    let dismiss: () -> Void
     @State private var view = DashboardView.accounts
     @State private var refreshing = false
     var body: some View {
@@ -334,6 +336,13 @@ struct Dashboard: View {
             .scrollPosition($runtime.dashboardScrollPosition)
             Divider().overlay(Palette.line)
             HStack {
+                if let version = updater.pendingVersion {
+                    Button("Update to \(version)") {
+                        dismiss()
+                        updater.checkForUpdates()
+                    }
+                    .buttonStyle(.plain).font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.ink)
+                }
                 Spacer()
                 Button("Quit Tally") { NSApplication.shared.terminate(nil) }
                     .buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.dust)
@@ -579,6 +588,7 @@ struct ActiveLabelStyle: LabelStyle {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     let runtime = Runtime()
+    private let updater = Updater()
     private var item: NSStatusItem!
     private let popover = NSPopover()
     private var pins: NSHostingView<MenuPins>!
@@ -599,7 +609,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
         popover.animates = false
-        popover.contentViewController = NSHostingController(rootView: Dashboard(runtime: runtime, showSettings: { [weak self] in self?.showSettings() }))
+        popover.contentViewController = NSHostingController(rootView: Dashboard(
+            runtime: runtime,
+            updater: updater,
+            showSettings: { [weak self] in self?.showSettings() },
+            dismiss: { [weak self] in self?.popover.performClose(nil) }))
         runtime.start()
     }
     /// An accessory app shows no menu bar, but text fields still receive Cut, Copy, Paste, and Undo only as main-menu key equivalents.
@@ -629,7 +643,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             window.titlebarAppearsTransparent = true
             window.isReleasedWhenClosed = false
             window.contentMinSize = NSSize(width: 480, height: 420)
-            window.contentViewController = NSHostingController(rootView: TallySettings(runtime: runtime))
+            window.contentViewController = NSHostingController(rootView: TallySettings(runtime: runtime, updater: updater))
             window.setContentSize(size)
             window.center()
             settingsWindow = window

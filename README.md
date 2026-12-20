@@ -26,6 +26,8 @@ You need an Apple Silicon Mac on macOS 26 or newer, and [OpenCode](https://openc
 
 Tally picks up your accounts on first launch and registers itself to start at login. Nothing else to configure.
 
+Tally updates itself with [Sparkle](https://sparkle-project.org). It checks for a new release once a day and asks before installing one; when an update arrives while you are working elsewhere, the popover's footer shows **Update to X.Y.Z** instead of interrupting. Settings > General > Updates has **Check Now** and switches for automatic checks and for installing updates automatically when Tally quits. A copy installed before the first release with Sparkle has to be updated by hand once.
+
 Upgrading from a release before Developer ID signing? macOS asks once to let Tally read its saved web password and API token; choose **Always Allow**. See [docs/INSTALLATION.md](docs/INSTALLATION.md#download-approval-and-replacement).
 
 Prefer to build it yourself? See [docs/INSTALLATION.md](docs/INSTALLATION.md).
