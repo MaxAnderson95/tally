@@ -144,13 +144,13 @@ Decided by the local-activity research, pricing research, presentation resolutio
 
 ### Source and ranges
 
-Read retained non-copied V2 assistant projections once, including ordinary migrated assistants and actual child-agent requests. Exclude known copied fork prefixes using the verified lineage/timestamp rule; do not add V1 remnants, event replays, or session totals. Do not use token/model fingerprints as universal request IDs. Normal rescans replace totals rather than adding them. Source deletion can lower a fresh total.
+Read retained non-copied V2 assistant projections created within the 30-local-day window once, including ordinary migrated assistants and actual child-agent requests. Exclude known copied fork prefixes using the verified lineage/timestamp rule; do not add V1 remnants, event replays, or session totals. Do not use token/model fingerprints as universal request IDs. Normal rescans replace totals rather than adding them. Source deletion can lower a fresh total.
 
 Filter recorded provider IDs `anthropic`, `openai`, `opencode-go`, and `xai`. Exclude `opencode` and other providers before aggregation. "OpenCode Go provider activity" accepts the recorded Go label with historical route/prepaid-fallback qualifications; it does not prove quota billing. Model family does not determine provider. Never attribute this history to current Accounts, even when only one exists. Imported records can originate elsewhere; "this Mac's OpenCode records" describes the database, not proven physical execution origin.
 
 Use assistant creation time and this Mac's current timezone. Today is local midnight through the captured scan cutoff; Yesterday is the previous calendar day; Last 30 days is today plus 29 preceding local days. Boundaries are half-open. Exclude future timestamps. Calendar addition, not multiples of 86,400 seconds, handles DST. A request crossing midnight belongs to its creation day.
 
-Always show a 30-local-day token trend with the selected range highlighted. Totals and provider/model breakdowns follow the selected range; the REST trend is separately identified as the 30-day context. Today is default. Keep timezone, partial-history qualification, and scan freshness visible; information details explain deletions, imports, fork exclusions, missing final usage, and unallocated title/compaction calls. First/last retained timestamps and populated-day counts are observations, not continuous coverage guarantees.
+Always show a 30-local-day token trend with the selected range highlighted. Totals and provider/model breakdowns follow the selected range; the REST trend is separately identified as the 30-day context. Today is default. Keep timezone, partial-history qualification, and scan freshness visible; information details explain deletions, imports, fork exclusions, missing final usage, and unallocated title/compaction calls. The last retained timestamp is the newest record within the window, an observation rather than a continuous coverage guarantee.
 
 Distinguish a successful empty scan ("No recorded activity"), records lacking usage ("Usage missing"), failed/unreadable source ("Unavailable" or stale last-good), and recorded zero. Preserve five disjoint token components: noncached input, visible output, reasoning, cache read, and cache write. Sum them once. Upstream normalization can hide omitted provider components; recorded zeros are not independently audited provider measurements.
 
@@ -457,9 +457,7 @@ type ActivityData = {
     attribution: "provider_local_database"
     partialHistory: true
     qualifications: string[]
-    firstRetainedAt: Instant | null
     lastRetainedAt: Instant | null
-    populatedDays: number
   }
   pricing: {
     revision: string

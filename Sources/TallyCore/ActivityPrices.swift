@@ -117,6 +117,14 @@ struct ActivityPrices: Codable, Sendable {
 
     static func estimate(_ rows: [ActivityRow], prices: ActivityPrices? = bundled) -> Estimate {
         var result = Estimate(), lower = Decimal.zero, upper = Decimal.zero
+        let posix = Locale(identifier: "en_US_POSIX")
+        // The first listed model naming an ID, exactly or as an alias, prices it.
+        var catalog: [String: [String: Model]] = [:]
+        for model in prices?.models ?? [] {
+            for id in [model.model] + (model.aliases ?? []) where catalog[model.provider]?[id] == nil {
+                catalog[model.provider, default: [:]][id] = model
+            }
+        }
         func exclude(_ row: ActivityRow, _ reason: String, _ tokens: Tokens?) {
             if let index = result.exclusions.firstIndex(where: { $0.provider == row.provider && $0.modelId == row.model && $0.reason == reason }) {
                 result.exclusions[index].rows += 1
@@ -138,8 +146,8 @@ struct ActivityPrices: Codable, Sendable {
                 unpriced("Invalid token reconstruction: negative or nonfinite retained component; signed records preserved")
                 continue
             }
-            guard let book = prices else { unpriced("API prices are not loaded yet"); continue }
-            guard let model = book.models.first(where: { $0.provider == row.provider && ($0.model == row.model || $0.aliases?.contains(row.model) == true) }) else {
+            guard prices != nil else { unpriced("API prices are not loaded yet"); continue }
+            guard let model = catalog[row.provider]?[row.model] else {
                 unpriced("No listed price for this exact model")
                 continue
             }
@@ -154,9 +162,10 @@ struct ActivityPrices: Codable, Sendable {
             var hasPrice = false, hasExclusion = false, invalid = false
             for (key, rate) in components {
                 let quantity = tokens[keyPath: key]
-                if let rate, let count = Decimal(string: String(quantity), locale: Locale(identifier: "en_US_POSIX")), !count.isNaN {
+                if let rate, let count = Decimal(string: String(quantity), locale: posix), !count.isNaN {
                     priced[keyPath: key] = quantity
-                    rowLower += count * rate.lower / 1_000_000; rowUpper += count * rate.upper / 1_000_000
+                    // Sums stay per million tokens; Decimal division is costly, so totals divide once below.
+                    rowLower += count * rate.lower; rowUpper += count * rate.upper
                     if quantity > 0 { hasPrice = true }
                     if rowLower.isNaN || rowUpper.isNaN { invalid = true }
                 } else {
@@ -185,8 +194,8 @@ struct ActivityPrices: Codable, Sendable {
         let pricedRows = result.coverage.fullyPricedRows + result.coverage.boundedRows + result.coverage.partiallyPricedRows
         if !rows.isEmpty {
             result.status = pricedRows == 0 ? "unpriced" : !result.exclusions.isEmpty ? "partial" : lower == upper ? "scalar" : "range"
-            result.lower = pricedRows == 0 ? nil : NSDecimalNumber(decimal: lower).stringValue
-            result.upper = pricedRows == 0 ? nil : NSDecimalNumber(decimal: upper).stringValue
+            result.lower = pricedRows == 0 ? nil : NSDecimalNumber(decimal: lower / 1_000_000).stringValue
+            result.upper = pricedRows == 0 ? nil : NSDecimalNumber(decimal: upper / 1_000_000).stringValue
         }
         return result
     }

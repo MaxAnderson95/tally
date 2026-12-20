@@ -21,7 +21,7 @@ export type ActivityData = {
   range: ActivityRange; startAt: string; endAt: string; timezone: string
   source: {
     namespaceId: string; schemaRevision: string; attribution: 'provider_local_database'; partialHistory: true
-    qualifications: string[]; firstRetainedAt: string | null; lastRetainedAt: string | null; populatedDays: number
+    qualifications: string[]; lastRetainedAt: string | null
   }
   pricing: { revision: string; observedOn: string; digest: string; basis: 'standard_global_api_equivalent' | 'models_dev_catalog' }
   totals: Aggregate

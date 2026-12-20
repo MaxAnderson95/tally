@@ -2509,6 +2509,22 @@ private final class SchedulingScenario: @unchecked Sendable {
     #expect(scenario.count("a") == 2)
 }
 
+@Test func strandedIdentityRecordsArePrunedToTheNewest() throws {
+    func record(_ name: String, present: Bool) -> IdentityRecord {
+        IdentityRecord(evidence: StoredCredential(storedID: "row", name: "Max", key: name).evidence,
+                       account: Account(id: name, name: "Max"),
+                       present: present)
+    }
+    let limit = InventoryNamespace.retainedAbsentRecords
+    var records = (0..<limit + 5).map { record("rotated-\($0)", present: false) }
+    records.insert(record("current", present: true), at: 3)
+    let storage = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+    defer { try? FileManager.default.removeItem(at: storage) }
+    try Wire.encoder().encode(AccountIdentityStore.State(namespaces: ["db": InventoryNamespace(records: records)])).write(to: storage)
+    let ids = try #require(AccountIdentityStore(url: storage).state.namespaces["db"]).records.map(\.account.id)
+    #expect(ids == ["current"] + (5..<limit + 5).map { "rotated-\($0)" })
+}
+
 @Test @MainActor func confirmedWeeklyLimitSelectsAccountNotice() throws {
     let now = Date(timeIntervalSince1970: 1_900_000_000)
     var session = QuotaWindow(id: "session", label: "5-hour", cadence: "rolling", durationSeconds: 18_000,

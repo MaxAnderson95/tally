@@ -666,6 +666,7 @@ public actor TallyOwner {
             namespace.records[index].account.pinOrder = nil
             attempts[namespace.records[index].account.id] = nil
         }
+        namespace.pruneAbsentRecords()
         if !nextAccounts.isEmpty { namespace.initialized = true }
         namespace.observedAt = clock()
         for key in tasks.keys where nextCredentials[key.account] == nil { tasks[key]?.cancel(); tasks[key] = nil }
@@ -809,9 +810,9 @@ public actor TallyOwner {
                 } catch { result = .failure(error) }
                 finish(key: key, credential: credential.fingerprint, namespace: namespace, groups: job.groups, result: result)
             }
-            persist()
             return Schedule(state: "started")
         }
+        if schedules.contains(where: { $0.state == "started" }) { persist() }
         // The account summary reports active work first; every group retains its own deadline/error.
         for state in ["started", "joined", "deferred", "blocked"] {
             if let schedule = schedules.filter({ $0.state == state }).min(by: { ($0.nextAttemptAt ?? .distantFuture) < ($1.nextAttemptAt ?? .distantFuture) }) { return schedule }

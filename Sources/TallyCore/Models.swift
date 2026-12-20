@@ -160,24 +160,30 @@ public struct AccountSchedule: Codable, Sendable { public var accountId: String;
 public struct RefreshResponse: Codable, Sendable { public var accounts: [AccountSchedule]; public var activity: Schedule }
 
 public enum Wire {
+    // Formatter construction dominates large encodes, so each coder builds one. Callers never share a coder
+    // across threads. ISO8601FormatStyle is not a substitute: it truncates milliseconds where this rounds.
+    private static func instantFormatter() -> ISO8601DateFormatter {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }
+
     public static func encoder() -> JSONEncoder {
         let encoder = JSONEncoder()
+        nonisolated(unsafe) let formatter = instantFormatter()
         encoder.dateEncodingStrategy = .custom { date, encoder in
             var value = encoder.singleValueContainer()
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             try value.encode(formatter.string(from: date))
         }
         encoder.outputFormatting = [.sortedKeys]; return encoder
     }
     public static func decoder() -> JSONDecoder {
         let decoder = JSONDecoder()
+        nonisolated(unsafe) let formatter = instantFormatter()
         decoder.dateDecodingStrategy = .custom { decoder in
             let value = try decoder.singleValueContainer()
             let text = try value.decode(String.self)
             if let date = try? Date(text, strategy: .iso8601) { return date }
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
             guard let date = formatter.date(from: text) else {
                 throw DecodingError.dataCorruptedError(in: value, debugDescription: "Expected an RFC 3339 instant.")
             }
