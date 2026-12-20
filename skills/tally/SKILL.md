@@ -16,7 +16,7 @@ It reads active and inactive supported subscription Accounts from the local Open
 
    ```sh
    set -o pipefail
-   tally_port=$(defaults read net.maxanderson.tally port 2>/dev/null) || tally_port=7483
+   tally_port=$(defaults read tech.maxanderson.tally port 2>/dev/null) || tally_port=7483
    tally_url="http://127.0.0.1:$tally_port"
    # The bearer header goes through stdin so the token never appears in curl's process arguments.
    tally_curl() { printf 'header = "Authorization: Bearer %s"\n' "$TALLY_SERVE_TOKEN" | curl --config - --fail-with-body --silent --show-error --max-time 10 "$@"; }
@@ -56,7 +56,7 @@ ditto build/Tally.app "$HOME/Applications/Tally.app"
 open "$HOME/Applications/Tally.app"
 ```
 
-The build script installs locked web dependencies, builds Swift and web assets, and ad-hoc signs the app. Copy the complete bundle before first setup. Node is not required at runtime. Finish by checking `/api/v1/status` and `/api/v1/accounts`; report any inventory or collection error separately from installation success.
+The build script installs locked web dependencies, builds Swift and web assets, and signs the app ad-hoc unless `CODESIGN_IDENTITY` names a signing identity. Copy the complete bundle before first setup. Node is not required at runtime. Finish by checking `/api/v1/status` and `/api/v1/accounts`; report any inventory or collection error separately from installation success.
 
 For a requested update, quit Tally, replace the complete app at the same path, and reopen it. Preserve its data and preferences. For download approval or detailed installation guidance, read `docs/INSTALLATION.md` in the checkout.
 
@@ -66,7 +66,7 @@ For a requested update, quit Tally, replace the complete app at the same path, a
 | --- | --- |
 | `~/Library/Application Support/Tally/accounts.json` | Account identities, per-database pins/order/colors, last-good provider readings, and cached local activity. Identity evidence contains fingerprints, not raw credentials or workspace IDs. |
 | `~/Library/Application Support/Tally/redemptions.sqlite` | Durable reset command history and recovery state. Retained across Account removal and database switching, without automatic pruning. |
-| macOS preferences domain `net.maxanderson.tally` | `databasePath`, `port`, `webOrigin`, and login setup state. Normally backed by `~/Library/Preferences/net.maxanderson.tally.plist`; inspect with `defaults read net.maxanderson.tally`. Change runtime settings through native Settings. |
+| macOS preferences domain `tech.maxanderson.tally` | `databasePath`, `port`, `webOrigin`, and login setup state. Normally backed by `~/Library/Preferences/tech.maxanderson.tally.plist`; inspect with `defaults read tech.maxanderson.tally`. Change runtime settings through native Settings. |
 | `~/.local/share/opencode/opencode.db` by default | OpenCode-owned credentials and recorded activity. Tally opens this database read-only and never creates, migrates, or refreshes credentials in it. |
 
 An explicit Tally `databasePath` setting wins. Otherwise discovery uses absolute `OPENCODE_DB`, or `<XDG_DATA_HOME>/opencode/<OPENCODE_DB or opencode.db>`. Unset/empty `XDG_DATA_HOME` defaults to `~/.local/share`. Finder-launched apps do not inherit shell environment overrides; configure their database path in native Settings.

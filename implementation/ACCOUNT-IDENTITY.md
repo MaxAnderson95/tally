@@ -24,7 +24,7 @@ The activity layer (#21) must use the owner's current inventory namespace, clear
 
 ## App lifecycle
 
-Native and web Settings call the same owner's preference setters. Colors, pinned/unpinned ordering, and warm-up configuration and recovery state are saved in `accounts.json`. Database path, listener port, allowed web origin, and login-setup state use the macOS preferences domain `net.maxanderson.tally`; macOS owns the actual launch-at-login registration. Normal app updates and reinstalls replace the app bundle while retaining both locations. Deleting the data directory or preferences explicitly removes the saved settings. A genuinely different OpenCode database has independent settings; Tally does not copy warm-up or reset-command targets into it.
+Native and web Settings call the same owner's preference setters. Colors, pinned/unpinned ordering, and warm-up configuration and recovery state are saved in `accounts.json`. Database path, listener port, allowed web origin, and login-setup state use the macOS preferences domain `tech.maxanderson.tally`; macOS owns the actual launch-at-login registration. Normal app updates and reinstalls replace the app bundle while retaining both locations. Deleting the data directory or preferences explicitly removes the saved settings. A genuinely different OpenCode database has independent settings; Tally does not copy warm-up or reset-command targets into it.
 
 ## Source evidence
 

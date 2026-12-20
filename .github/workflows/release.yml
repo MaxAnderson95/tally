@@ -42,6 +42,24 @@ jobs:
             echo 'prerelease=false' >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check signing credentials
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ vars.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ vars.APP_STORE_CONNECT_API_ISSUER_ID }}
+        shell: bash
+        run: |
+          missing=()
+          for name in DEVELOPER_ID_P12 DEVELOPER_ID_P12_PASSWORD APP_STORE_CONNECT_API_KEY APP_STORE_CONNECT_API_KEY_ID APP_STORE_CONNECT_API_ISSUER_ID; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Set these repository secrets or variables before releasing: ${missing[*]}"
+            exit 1
+          fi
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -50,20 +68,74 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Import the Developer ID certificate
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        shell: bash
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          certificate="$RUNNER_TEMP/developer-id.p12"
+          trap 'rm -f "$certificate"' EXIT
+          (umask 077 && printenv DEVELOPER_ID_P12 | base64 --decode > "$certificate")
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -f pkcs12 -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
+          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application: / { print $2; exit }')"
+          if [[ -z "$identity" ]]; then
+            echo "::error::DEVELOPER_ID_P12 has no Developer ID Application identity"
+            exit 1
+          fi
+          echo "CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
       - name: Build app
+        env:
+          TALLY_VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
         run: |
           swift --version
           bash scripts/build-app.sh
 
+      - name: Notarize and staple
+        env:
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ vars.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ vars.APP_STORE_CONNECT_API_ISSUER_ID }}
+        shell: bash
+        run: |
+          app="build/Tally.app"
+          key="$RUNNER_TEMP/notary-key.p8"
+          submission="$RUNNER_TEMP/notarize.zip"
+          trap 'rm -f "$key" "$submission"' EXIT
+          (umask 077 && printenv APP_STORE_CONNECT_API_KEY > "$key")
+          ditto -c -k --keepParent "$app" "$submission"
+          credentials=(--key "$key" --key-id "$APP_STORE_CONNECT_API_KEY_ID" --issuer "$APP_STORE_CONNECT_API_ISSUER_ID")
+          result="$(xcrun notarytool submit "$submission" "${credentials[@]}" --wait --timeout 1h --output-format json)" || true
+          id="$(jq -r '.id // empty' <<<"$result")"
+          status="$(jq -r '.status // empty' <<<"$result")"
+          if [[ "$status" != Accepted ]]; then
+            echo "::error::Notarization did not succeed (status: ${status:-none})"
+            echo "$result"
+            [[ -z "$id" ]] || xcrun notarytool log "$id" "${credentials[@]}" || true
+            exit 1
+          fi
+          xcrun stapler staple "$app"
+          xcrun stapler validate "$app"
+          codesign --verify --strict --verbose=2 "$app"
+          assessment="$(spctl --assess --type execute --verbose=4 "$app" 2>&1)"
+          echo "$assessment"
+          grep -q 'source=Notarized Developer ID' <<<"$assessment"
+
       - name: Package app
         env:
-          VERSION: ${{ steps.version.outputs.version }}
           TAG: ${{ github.ref_name }}
-        run: |
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" build/Tally.app/Contents/Info.plist
-          codesign --force --sign - build/Tally.app
-          codesign --verify --deep --strict build/Tally.app
-          ditto -c -k --sequesterRsrc --keepParent build/Tally.app "build/Tally-${TAG}-macos-arm64.zip"
+        shell: bash
+        run: ditto -c -k --sequesterRsrc --keepParent build/Tally.app "build/Tally-${TAG}-macos-arm64.zip"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -72,6 +144,14 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+      - name: Delete the signing keychain
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${SIGNING_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$SIGNING_KEYCHAIN"
+          fi
 
   release:
     needs: build
