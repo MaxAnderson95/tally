@@ -816,6 +816,63 @@ private func warmupDatabase(_ url: URL, sql: String) throws {
     }
 }
 
+private final class MemoryDomains: PersistentDomains {
+    var domains: [String: [String: Any]] = [:]
+    func persistentDomain(forName domainName: String) -> [String: Any]? { domains[domainName] }
+    func setPersistentDomain(_ domain: [String: Any], forName domainName: String) { domains[domainName] = domain }
+    func removePersistentDomain(forName domainName: String) { domains[domainName] = nil }
+}
+
+@Test func legacyPreferencesMoveOnceAndRepeatFirstLaunchLoginSetup() {
+    let store = MemoryDomains()
+    store.domains[BundleIdentifier.legacy] = ["port": 7600, "databasePath": "/tmp/opencode.db", "loginSetupCompleted": true]
+    BundleIdentifier.migratePreferences(store)
+    #expect(store.domains[BundleIdentifier.legacy] == nil)
+    let current = store.domains[BundleIdentifier.current]
+    #expect(current?["port"] as? Int == 7600)
+    #expect(current?["databasePath"] as? String == "/tmp/opencode.db")
+    #expect(current?["loginSetupCompleted"] == nil)
+
+    store.domains[BundleIdentifier.current] = ["port": 7700]
+    store.domains[BundleIdentifier.legacy] = ["port": 7600]
+    BundleIdentifier.migratePreferences(store)
+    #expect(store.domains[BundleIdentifier.current]?["port"] as? Int == 7700)
+    #expect(store.domains[BundleIdentifier.legacy]?["port"] as? Int == 7600)
+
+    let fresh = MemoryDomains()
+    BundleIdentifier.migratePreferences(fresh)
+    #expect(fresh.domains.isEmpty)
+}
+
+@Test func legacyKeychainItemsMoveOnFirstReadAndStayPutWhenSavingFails() {
+    var legacy = [ServeSecrets.password: "old-password", ServeSecrets.token: "old-token"]
+    var current: [String: String] = [:]
+    var failWrites = true
+    let secrets = ServeSecrets.migrating(
+        from: ServeSecrets(read: { legacy[$0] ?? "" }, write: { legacy[$0] = $1.isEmpty ? nil : $1 }),
+        to: ServeSecrets(read: { current[$0] ?? "" }, write: { name, value in
+            if failWrites { throw Fault("keychain_unavailable", "synthetic failure") }
+            current[name] = value.isEmpty ? nil : value
+        }))
+    #expect(secrets.read(ServeSecrets.password) == "old-password")
+    #expect(legacy[ServeSecrets.password] == "old-password")
+    #expect(current.isEmpty)
+
+    failWrites = false
+    #expect(secrets.read(ServeSecrets.password) == "old-password")
+    #expect(current[ServeSecrets.password] == "old-password")
+    #expect(legacy[ServeSecrets.password] == nil)
+    #expect(legacy[ServeSecrets.token] == "old-token")
+
+    try? secrets.write(ServeSecrets.password, "")
+    #expect(secrets.read(ServeSecrets.password) == "")
+    #expect(current[ServeSecrets.password] == nil)
+
+    current[ServeSecrets.token] = "new-token"
+    #expect(secrets.read(ServeSecrets.token) == "new-token")
+    #expect(legacy[ServeSecrets.token] == "old-token")
+}
+
 private final class DisplayClock: @unchecked Sendable {
     private let lock = NSLock()
     private var time = Date(timeIntervalSince1970: 1_900_000_000)

@@ -16,7 +16,7 @@ Every route except the SPA shell, its static assets, and the sign-in endpoints u
 
 There is no loopback exemption. OpenTunnel's local client connects from `127.0.0.1` too, so the peer address cannot tell a local caller from the internet.
 
-Tally launches from Finder and login items without a shell environment, so it stores both values in the login Keychain (service `net.maxanderson.tally`, accounts named after the variables) and edits them in native Settings. Clients read the same variable names from their own environment, normally `~/.env_private`.
+Tally launches from Finder and login items without a shell environment, so it stores both values in the login Keychain (service `tech.maxanderson.tally`, accounts named after the variables) and edits them in native Settings. Clients read the same variable names from their own environment, normally `~/.env_private`.
 
 Browser sessions are stateless HMAC-SHA256 cookies (`tally_session`, 30 days, `HttpOnly`, `SameSite=Strict`) signed with a persistent key. The signing key, the WebAuthn user handle, and passkeys live in `~/Library/Application Support/Tally/serve-state.json`, written owner-only. Cookie-authenticated mutations also need a same-origin `Origin` or `Sec-Fetch-Site`; bearer requests carry no ambient credentials and skip that check. The existing Host and Origin allowlists and the JSON-only mutation rule still apply to every request. Tally refuses to serve when neither secret is set. Token-only disables password sign-in, so no passkey can be added that way.
 
@@ -28,5 +28,5 @@ keep derives the WebAuthn origin scheme and the cookie `Secure` flag from `r.TLS
 
 - Passkeys are origin-bound. Changing the configured origin, for example a new OpenTunnel route, means signing in with the password and adding a new passkey.
 - Rotating the password or token does not end existing browser sessions. Quitting Tally, deleting `serve-state.json`, and relaunching does, and also deletes every passkey. Deleting it while Tally runs does not, because the running server holds the key and passkeys in memory and rewrites the file on the next passkey sign-in.
-- Tally is ad-hoc signed, and macOS ties a Keychain item's access list to the creating app's code signature. A rebuilt Tally can prompt once to read its own items; choose Always Allow.
+- macOS ties a Keychain item's access list to the creating app's code signature. Release builds share one Developer ID signature and read their items without prompting; a locally built, ad-hoc signed Tally can prompt once; choose Always Allow.
 - Local processes running as Max can still read the Keychain item or the state file. App auth is a real gate for the tunnel and a speed bump locally.

@@ -24,7 +24,7 @@ https://github.com/hummingbird-project/hummingbird/tree/80b4445a88503fc6c8062ec4
 
 The current Go server always emits `resetsAt`, including zero-usage rolling windows. A missing reset therefore remains unknown; this revision establishes no absent-reset Not started mapping. Monthly has no assumed duration. Explicit zero remains measured zero; absent percentages remain null. Unknown/absent meter groups do not become synthetic zero-usage windows. Malformed present percentages or reset instants fail the observation and preserve the last-good reading.
 
-`Package.resolved` pins the complete Swift dependency graph. The web package/lockfile pin React 19.2.4, TypeScript 5.9.3, Vite 7.3.6, and their dependencies. Production web assets use Vite's root base and no history fallback. Package builds are ad-hoc signed for local Apple Silicon execution, without Developer ID or notarization.
+`Package.resolved` pins the complete Swift dependency graph. The web package/lockfile pin React 19.2.4, TypeScript 5.9.3, Vite 7.3.6, and their dependencies. Production web assets use Vite's root base and no history fallback. Local package builds are ad-hoc signed with hardened runtime; tagged releases are signed with Developer ID and notarized.
 
 ## Verification on September 7, 2026
 

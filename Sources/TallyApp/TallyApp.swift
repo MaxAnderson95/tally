@@ -679,6 +679,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 @main
 struct TallyApp {
     @MainActor static func main() async {
+        BundleIdentifier.migratePreferences()
         if CommandLine.arguments.contains("--collect-once") {
             let owner = TallyOwner(databasePath: UserDefaults.standard.string(forKey: "databasePath") ?? OpenCodeInventory.defaultPath(), appBuild: "read-only-check")
             do { try await owner.refresh(); await owner.waitForCollection() } catch {}

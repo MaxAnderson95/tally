@@ -15,13 +15,25 @@ ditto build/Tally.app "$HOME/Applications/Tally.app"
 open "$HOME/Applications/Tally.app"
 ```
 
-The script installs the web lockfile, typechecks/builds the SPA, builds arm64 release Swift, packages both resource bundles and Web, and ad-hoc signs the result. `CFBundleVersion` includes the source commit and UTC packaging timestamp so rebuilding an uncommitted checkout also changes browser build identity. `Package.resolved`, `web/package-lock.json`, and `companion/package-lock.json` pin dependencies. No release is published by this script.
+The script installs the web lockfile, typechecks/builds the SPA, builds arm64 release Swift, packages both resource bundles and Web, and signs the result with hardened runtime. It signs with the identity in `CODESIGN_IDENTITY`, or ad-hoc when that is unset, and sets `CFBundleShortVersionString` from `APP_VERSION` (default `0.0.0`). `CFBundleVersion` is the UTC packaging time as `YYYYMMDDHHMMSS`; Tally reports it as `appBuild` in the status API, so every rebuild changes the browser build identity. `Package.resolved`, `web/package-lock.json`, and `companion/package-lock.json` pin dependencies. No release is published by this script.
 
 ## GitHub releases
 
-Pushing a SemVer tag such as `v1.2.3` or `1.2.3` runs `.github/workflows/release.yml`. Prerelease and build metadata suffixes are supported; prerelease tags such as `v1.2.3-rc.1` create GitHub prereleases. GitHub's tag filters match candidate tags, and the workflow rejects invalid SemVer before building.
+Pushing an annotated SemVer tag with a `v` prefix, such as `v1.2.3` (`git tag -a`), runs `.github/workflows/release.yaml`. Prerelease and build metadata suffixes are supported; prerelease tags such as `v1.2.3-rc.1` create GitHub prereleases. GitHub's tag filter matches candidate tags, and the workflow rejects invalid SemVer and lightweight tags before building.
 
-The macOS 26 job uses Xcode 26.6 and Node 22 to run the app build script, set the bundle's short version to the tag's numeric version, re-sign and verify the app, and archive it with `ditto`. A separate Ubuntu job downloads the archive and creates a GitHub release with generated notes and a `Tally-<tag>-macos-arm64.zip` asset. Only the release job has repository write permission. Release builds retain ad-hoc signing and require Apple Silicon and macOS 26 or newer.
+The macOS 26 job uses Xcode 26.6 and Node 22. It checks the signing credentials before building, imports the Developer ID certificate into a temporary keychain, and runs the app build script with `APP_VERSION` set to the tag's version without any prerelease or build suffix (`v1.2.3-rc.1` gives `1.2.3`), which signs the app with the Developer ID Application identity. It then submits the app to Apple's notary service, staples the ticket, checks that Gatekeeper accepts it as notarized Developer ID, archives it with `ditto`, and deletes the temporary keychain. A separate Ubuntu job downloads the archive and creates a GitHub release with generated notes, a `Tally-<tag>-macos-arm64.zip` asset such as `Tally-v1.2.3-macos-arm64.zip`, and a `SHA256SUMS` file covering it. Only the release job has repository write permission. Release builds require Apple Silicon and macOS 26 or newer.
+
+### Release signing
+
+The release workflow fails in its first seconds unless the repository has these secrets and variables:
+
+| Kind | Name | Contents |
+| --- | --- | --- |
+| secret | `DEVELOPER_ID_P12` | Base64 of a `.p12` holding the Developer ID Application identity |
+| secret | `DEVELOPER_ID_P12_PASSWORD` | The `.p12` export password |
+| secret | `APP_STORE_CONNECT_API_KEY` | The text of the App Store Connect API `.p8` key |
+| variable | `APP_STORE_CONNECT_API_KEY_ID` | The key's Key ID |
+| variable | `APP_STORE_CONNECT_API_ISSUER_ID` | The Issuer ID |
 
 ## First launch and settings
 
@@ -31,12 +43,12 @@ Settings accepts a database path, stable port from 1024 through 65535, optional 
 
 ## Authentication
 
-The web UI and API stay off until Settings has a web password, an API token, or both ([ADR 0002](adr/0002-app-level-http-auth.md)). Tally saves them in the login Keychain as `TALLY_SERVE_PASSWORD` and `TALLY_SERVE_TOKEN` under service `net.maxanderson.tally`. Generate long random values, for example `openssl rand -base64 32`, and put the token in `~/.env_private` as `TALLY_SERVE_TOKEN=...` so the companion (through OpenCode's service environment) and shell clients send the same value. Loopback clients need the token too.
+The web UI and API stay off until Settings has a web password, an API token, or both ([ADR 0002](adr/0002-app-level-http-auth.md)). Tally saves them in the login Keychain as `TALLY_SERVE_PASSWORD` and `TALLY_SERVE_TOKEN` under service `tech.maxanderson.tally`. Generate long random values, for example `openssl rand -base64 32`, and put the token in `~/.env_private` as `TALLY_SERVE_TOKEN=...` so the companion (through OpenCode's service environment) and shell clients send the same value. Loopback clients need the token too.
 
 - **Browser:** sign in with the password, then open Settings > Sign-in and add a passkey. Later sign-ins use Face ID or Touch ID. A passkey works only at the address it was added from: `http://localhost:<port>` or the configured HTTPS origin. `127.0.0.1` supports the password only. Sessions last 30 days and survive app restarts.
 - **Scripts and the companion:** send `Authorization: Bearer $TALLY_SERVE_TOKEN`.
 
-Sessions are signed with a key in `~/Library/Application Support/Tally/serve-state.json`, which also holds the passkeys. Changing the password or token does not sign browsers out. To end every session, quit Tally, delete that file, then open Tally again; this also removes every passkey. A running Tally keeps the key and passkeys in memory and writes them back on the next passkey sign-in, so deleting the file while it runs revokes nothing. Tally is ad-hoc signed, so a rebuilt app can ask once to read its Keychain items; choose Always Allow.
+Sessions are signed with a key in `~/Library/Application Support/Tally/serve-state.json`, which also holds the passkeys. Changing the password or token does not sign browsers out. To end every session, quit Tally, delete that file, then open Tally again; this also removes every passkey. A running Tally keeps the key and passkeys in memory and writes them back on the next passkey sign-in, so deleting the file while it runs revokes nothing. Release builds share one Developer ID signature, so updates read the Keychain items without asking. A locally built, ad-hoc signed app can ask once to read them; choose Always Allow.
 
 ## HTTPS access from other devices
 
@@ -48,7 +60,9 @@ On Max's Mac, the rootless Tailscale CLI uses `--socket="$HOME/.config/tailscale
 
 ## Download approval and replacement
 
-This personal app has ad-hoc signing, without Developer ID or notarization. For a downloaded release, extract it, copy the complete app to `~/Applications`, and try opening it. If Gatekeeper blocks it, use System Settings > Privacy & Security > Open Anyway and approve that specific app. Download/quarantine approval still needs a physical check; the tested bundle was built locally.
+Release builds are signed with Developer ID and notarized, so Gatekeeper opens a downloaded release without an approval step. Extract it and copy the complete app to `~/Applications`.
+
+Builds before Developer ID signing used the bundle identifier `net.maxanderson.tally`; current builds use `tech.maxanderson.tally`. The first launch of a current build moves the old preferences domain and Keychain items to the new name and deletes the old copies. macOS asks once for each Keychain item, because the old ad-hoc build owns it; choose Always Allow. That launch also registers launch at login again under the new identifier, so a login item turned off before upgrading needs to be turned off again in Settings. System Settings > General > Login Items can still list the old registration; remove it there if it appears.
 
 For an update, Quit Tally and replace the complete `Tally.app` at the same installed path, then open it. Do not replace only the executable or Web directory. Keep `~/Library/Application Support/Tally` and app preferences: these retain identity/pins, readings, stable port and durable command history. Browsers reload when the returned app-build identity changes. Refresh or open the page again if the app is unavailable during replacement. The companion is separately packed and installed according to `companion/README.md`; API major 1 accepts additive fields and does not require matching release numbers.
 

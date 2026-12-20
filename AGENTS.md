@@ -11,7 +11,7 @@ SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk bash scripts/test-
 SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk swift build --build-system native
 ```
 
-`scripts/test-swift.sh` adds the Command Line Tools Testing framework paths and forwards extra arguments to `swift test`. Invoke it with `bash`; the file is not executable. SwiftPM prints a deprecation warning for `--build-system native`, which is expected. CI runs on macOS 26 with Xcode (`DEVELOPER_DIR` in `.github/workflows/ci.yml`), so a local pass with this toolchain is not a CI-equivalent check.
+`scripts/test-swift.sh` adds the Command Line Tools Testing framework paths and forwards extra arguments to `swift test`. Invoke it with `bash`; the file is not executable. SwiftPM prints a deprecation warning for `--build-system native`, which is expected. CI runs on macOS 26 with Xcode (`DEVELOPER_DIR` in `.github/workflows/ci.yaml`), so a local pass with this toolchain is not a CI-equivalent check.
 
 ## Agent skills
 
