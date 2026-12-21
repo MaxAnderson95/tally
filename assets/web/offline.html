@@ -23,10 +23,28 @@
   <main>
     <h1>Tally</h1>
     <h2>Can't reach your Mac</h2>
-    <p>Check your internet and Tailscale connection, and make sure Tally is running on your Mac.</p>
+    <p>Check your internet and tunnel connection, and make sure Tally is running on your Mac. Tally opens again on its own once your Mac answers.</p>
     <p>Usage readings and reset credits need a connection to your Mac.</p>
     <button type="button" onclick="location.reload()">Try again</button>
   </main>
-  <script>window.addEventListener('online', () => location.reload())</script>
+  <script>
+    // A tunnel can drop for a minute while the phone stays online, so 'online' alone never fires. Page fetches
+    // bypass the service worker's fallback, so a successful one means the Mac itself answered.
+    let delay = 2000, timer
+    async function check() {
+      clearTimeout(timer)
+      if (document.visibilityState === 'visible') {
+        try {
+          const response = await fetch('/', { cache: 'no-store', signal: AbortSignal.timeout(8000) })
+          if (response.ok) return location.reload()
+        } catch {}
+      }
+      timer = setTimeout(check, delay)
+      delay = Math.min(delay * 1.5, 15000)
+    }
+    window.addEventListener('online', () => location.reload())
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { delay = 2000; check() } })
+    timer = setTimeout(check, delay)
+  </script>
 </body>
 </html>

@@ -1,4 +1,4 @@
-const cacheName = 'tally-offline-v1'
+const cacheName = 'tally-offline-v2'
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.add('/offline.html')).then(() => self.skipWaiting()))
