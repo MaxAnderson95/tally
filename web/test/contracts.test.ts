@@ -44,6 +44,39 @@ test('home-screen launches fall back offline while API reads and commands bypass
   }
 })
 
+test('the connection screen reopens Tally once the Mac answers, without waiting for the online event', async () => {
+  const html = readFileSync(new URL('../../assets/web/offline.html', import.meta.url), 'utf8')
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? assert.fail('Missing connection screen script')
+  const timers: (() => unknown)[] = []
+  const documentListeners: Record<string, () => void> = {}
+  let answer: 'down' | 502 | 200 = 'down', visibilityState = 'visible', reloads = 0, requests = 0
+  runInNewContext(script, {
+    AbortSignal, Math,
+    setTimeout: (callback: () => unknown) => timers.push(callback), clearTimeout: () => {},
+    location: { reload: () => { reloads += 1 } },
+    window: { addEventListener: () => {} },
+    document: { get visibilityState() { return visibilityState }, addEventListener: (name: string, handler: () => void) => { documentListeners[name] = handler } },
+    fetch: async (path: string, init: RequestInit) => {
+      assert.equal(path, '/'); assert.equal(init.cache, 'no-store'); requests += 1
+      if (answer === 'down') throw new Error('Tunnel down')
+      return new Response('', { status: answer })
+    },
+  })
+  const tick = async () => { await timers.shift()?.(); await new Promise(resolve => setImmediate(resolve)) }
+  await tick()
+  answer = 502
+  await tick()
+  visibilityState = 'hidden'
+  answer = 200
+  await tick()
+  assert.equal(requests, 2, 'a hidden screen does not poll')
+  assert.equal(reloads, 0)
+  visibilityState = 'visible'
+  documentListeners.visibilitychange()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(reloads, 1)
+})
+
 test('reset response loss and reload recover the same UUID with reads only', async () => {
   const stored = new Map<string, string>()
   const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value) }, removeItem: (key: string) => { stored.delete(key) } }
