@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
 import { BACKUPS_KEY, canReplace, METADATA_KEY, readBackups, readPins, type CredentialConnection } from "./rpc.ts"
-import { billsBeyondPlan, subscriptionOf, thisMachine, usedUp } from "./display.ts"
+import { subscriptionOf, thisMachine, usedUp } from "./display.ts"
 import type { Credential } from "./swap.ts"
 import type { Tally } from "./tally.ts"
 
@@ -9,12 +9,6 @@ export type Context = Pick<Parameters<Plugin.Plugin["setup"]>[0], "integration" 
 export interface Pinned {
   connection: CredentialConnection
   credential: Credential
-}
-
-/** A pinned account that can't be used now and has no backup to take over, with the reason written for the user. */
-export interface Unusable {
-  connection: CredentialConnection
-  problem: string
 }
 
 interface Pin {
@@ -31,28 +25,22 @@ export interface Accounts {
   list(sessionID: string): Promise<{ id: string; name: string; accounts: CredentialConnection[]; pinned?: string }[]>
   /** Pins the thread without backups, or returns it to the default with `null`. Resolves to a sentence for the user. */
   set(sessionID: string, integrationID: string, credentialID: string | null): Promise<string>
-  /**
-   * The account a session is pinned to, after moving the thread to a backup if it can't be used. A request must not be
-   * sent for an unusable one: any other account is one the thread wasn't given.
-   */
-  pinned(sessionID: string, integrationID: string): Promise<Pinned | Unusable | undefined>
+  /** The usable account a session is pinned to, after moving the thread past any that can't be used. */
+  pinned(sessionID: string, integrationID: string): Promise<Pinned | undefined>
   /** The default account, when it is a saved one. */
   active(integrationID: string): Promise<Pinned | undefined>
   /** The credentials of every saved account that can sign in. */
   saved(integrationID: string): Promise<Credential[]>
   /**
-   * Moves the thread to a backup that isn't used up and can sign in, or to the default account if it has no backups,
-   * unless it already left the pinned one, and tells the user why. False when it stays: the pinned account is also the
-   * default, or none of its backups can take over now. They may later, so the thread keeps them.
+   * Moves the thread to a backup that isn't used up and can sign in, or to the default account without one, unless it
+   * already left the pinned one, and tells the user why. False when there is nothing to fall back to because the pinned
+   * account is also the default.
    */
   fallBack(sessionID: string, integrationID: string, pinned: { id: string; label?: string }, reason: string): Promise<boolean>
 }
 
 // Every location's plugin instance shares this process and can write the same session.
 let writes: Promise<unknown> = Promise.resolve()
-
-// A request waits for this, and without an answer the backups are taken in order.
-const USAGE_TIMEOUT_MS = 2_000
 
 export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accounts {
   const root = async (sessionID: string) => {
@@ -74,8 +62,6 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
 
   const label = (connection: { type: string; label?: string; name?: string } | undefined) =>
     connection?.label ?? connection?.name ?? "none"
-  const describe = (name: string, account?: { label?: string }) =>
-    account?.label ? `${name} account "${account.label}"` : `The ${name} account this thread was using`
 
   /**
    * Applies `change` to the thread's pin, unless it returns the pin it was given. Metadata updates replace the whole
@@ -106,36 +92,25 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
   const resolve = (connection: CredentialConnection) =>
     ctx.integration.connection.resolve(connection).catch(() => undefined)
 
-  /**
-   * The backups Tally doesn't show as used up. Those that can or might bill beyond a plan count only when no other is
-   * left, and those without a plan, which bill every request, only after that.
-   */
+  /** The backups Tally doesn't show as used up, or all of them when it doesn't answer. API keys come last. */
   const withAllowance = async (integrationID: string, backups: CredentialConnection[]) => {
-    const state = backups.length ? await tally.state(USAGE_TIMEOUT_MS).catch(() => undefined) : undefined
+    const isKey = (backup: CredentialConnection) => Number(backup.method === "key")
+    const ordered = backups.toSorted((a, b) => isKey(a) - isKey(b))
+    const state = backups.length ? await tally.state().catch(() => undefined) : undefined
     const machine = state && thisMachine(state)
-    if (!machine) return backups
+    if (!machine) return ordered
     const threshold = machine.failover.find((rule) => rule.integration === integrationID)?.thresholdPercent ?? 0
-    const subscription = ({ id }: CredentialConnection) => {
-      const login = machine.logins.find((login) => login.id === id)
-      return login && subscriptionOf(state, login)
-    }
-    const usable = backups.filter((backup) => {
-      const found = subscription(backup)
-      return !found || !usedUp(found, threshold)
+    return ordered.filter((backup) => {
+      const login = machine.logins.find(({ id }) => id === backup.id)
+      const subscription = login && subscriptionOf(state, login)
+      return !subscription || !usedUp(subscription, threshold)
     })
-    const plans = usable.filter((backup) => subscription(backup)?.kind === "subscription")
-    const free = plans.filter((backup) => {
-      const found = subscription(backup)
-      return !!found?.usage && !billsBeyondPlan(found) && found.usage.extraUsage?.enabled !== null
-    })
-    return [free, plans].find((group) => group.length) ?? usable
   }
 
   const fallBack: Accounts["fallBack"] = async (sessionID, integrationID, pinned, reason) => {
     const { name, active, accounts } = await integration(integrationID)
     const isDefault = active?.type === "credential" && active.id === pinned.id
-    const listed = readBackups((await root(sessionID)).metadata)[integrationID] ?? []
-    const saved = listed.flatMap((id) =>
+    const saved = (readBackups((await root(sessionID)).metadata)[integrationID] ?? []).flatMap((id) =>
       accounts.filter((item) => item.id === id && id !== pinned.id && canReplace(integrationID, item, active)),
     )
     let backup: CredentialConnection | undefined
@@ -144,20 +119,21 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
       backup = candidate
       break
     }
-    // Counts backups that sign in differently from the default too, because the default can change back.
-    const hasBackups = listed.some((id) => id !== pinned.id && accounts.some((item) => item.id === id))
-    const stays = !backup && (isDefault || hasBackups)
+    // Pinning the default keeps the backups, which can work again after a reset or an outage.
+    const account = backup ?? (saved.length && active?.type === "credential" ? active : undefined)
     // Subagents share the pin and can fail together; only the first one reports it.
     const { rootID, pin, changed } = await write(sessionID, integrationID, (current) => {
-      // Someone may have changed the backups since they were read.
-      if (current.account !== pinned.id || stays || String(current.backups) !== String(listed)) return current
+      if (current.account !== pinned.id || (!backup && isDefault)) return current
+      // The backups may have changed while this looked for one.
+      if (backup && !current.backups.includes(backup.id)) return current
       // The account it leaves isn't kept, so accounts that all refuse can't pass a request around forever.
-      const backups = backup ? current.backups.filter((id) => id !== backup.id && saved.some((item) => item.id === id)) : []
-      return { account: backup?.id, backups }
+      const backups = current.backups.filter((id) => id !== account?.id && saved.some((item) => item.id === id))
+      return { account: account?.id, backups }
     })
     if (!changed) return pin.account !== pinned.id
+    const left = pinned.label ? `${name} account "${pinned.label}"` : `The ${name} account this thread was using`
     const next = backup ? `its backup, "${label(backup)}"` : `the default account, "${label(active)}"`
-    const message = `${describe(name, pinned)} ${reason}. This thread now uses ${next}.`
+    const message = `${left} ${reason}. This thread now uses ${next}.`
     await ctx.session.synthetic({
       sessionID: rootID,
       text: `<account-notice>${message} Mention this to the user in one sentence in your next reply. It needs no other action.</account-notice>`,
@@ -170,17 +146,11 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
   const pinned: Accounts["pinned"] = async (sessionID, integrationID) => {
     const id = readPins((await root(sessionID)).metadata)[integrationID]
     if (!id) return undefined
-    const { name, active, accounts } = await integration(integrationID)
+    const { active, accounts } = await integration(integrationID)
     const connection = accounts.find((item) => item.id === id)
     // Ends because each move uses up a backup.
-    const next = async (reason: string) => {
-      if (await fallBack(sessionID, integrationID, connection ?? { id }, reason)) return pinned(sessionID, integrationID)
-      if (active?.type === "credential" && active.id === id) return undefined
-      return {
-        connection: connection ?? ({ type: "credential", id, label: id, method: "key" } as const),
-        problem: `${describe(name, connection)} ${reason}, and no backup can take over now. This thread keeps its accounts. Try again later, pin it to another account, or return it to the default.`,
-      }
-    }
+    const next = async (reason: string) =>
+      (await fallBack(sessionID, integrationID, connection ?? { id }, reason)) ? pinned(sessionID, integrationID) : undefined
     if (!connection) return next("was removed")
     if (!canReplace(integrationID, connection, active)) return next("signs in differently from the new default account")
     const credential = await resolve(connection)

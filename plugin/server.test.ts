@@ -23,8 +23,6 @@ async function harness(integrationID: string) {
   const connections = ["work", "home"].map((id) => ({ type: "credential", id, label: id, method: "key" }))
   const notices: unknown[] = []
   const resolved: string[] = []
-  const broken = new Set<string>()
-  const rpcs = new Map<string, Record<string, (input: object) => Promise<unknown>>>()
   const stop = await plugin.setup({
     session: {
       get: async ({ sessionID }: { sessionID: string }) => sessions[sessionID],
@@ -40,17 +38,17 @@ async function harness(integrationID: string) {
         active: async () => connections[0],
         resolve: async ({ id }: { id: string }) => {
           resolved.push(id)
-          if (broken.has(id)) throw new Error("refresh failed")
+          if (id === "other") return { type: "oauth", access: "token-other" }
           return { type: "key", key: `key-${id}`, metadata: { accountID: `account-${id}` } }
         },
       },
     },
     provider: { get: async () => ({ data: { id: "acme-models", integrationID } }) },
-    rpc: { register: async ({ id }: { id: string }, methods: never) => void rpcs.set(id, methods) },
+    rpc: { register: async () => {} },
     tool: { transform: async () => {} },
   } as never)
   stops.push(stop as () => unknown)
-  return { hooks, sessions, connections, notices, resolved, broken, rpcs }
+  return { hooks, sessions, connections, notices, resolved }
 }
 
 test("requests refused together all retry on the default account, with one notice", async () => {
@@ -78,31 +76,17 @@ test("requests refused together all retry on the default account, with one notic
   expect(await refuse("one")).toEqual({ retry: false })
 })
 
-test("sends nothing for a pinned thread when its account can't be used, and still names that account", async () => {
-  const { hooks, sessions, connections, notices, broken, rpcs } = await harness("acme")
-  connections.push({ type: "credential", id: "spare", label: "spare", method: "key" })
-  const metadata = { sessionAccount: { acme: "home" }, tallyBackupAccounts: { acme: ["spare"] } }
-  sessions.root.metadata = metadata
-  const send = (key: string) => {
-    const headers = { "x-api-key": key }
-    const scope = { sessionID: "one", kind: "primary", model: { providerID: "acme-models" } }
-    return Promise.allSettled([
-      hooks.get("http.request")!({ ...scope, request: new Request("https://api.test", { headers }) }),
-      hooks.get("experimental.ws.handshake")!({ ...scope, url: "wss://api.test", headers }),
-    ]).then((results) => results.map((result) => result.status === "rejected" && String(result.reason)))
-  }
+test("sends a request the pinned account can't take on its backup, not on the default", async () => {
+  const { hooks, sessions, connections, notices } = await harness("acme")
   const fetched = spyOn(globalThis, "fetch").mockRejectedValue(new Error("refused"))
   stops.push(() => fetched.mockRestore())
-  // The request carries no saved account's key, so it can't be rewritten, and Tally doesn't answer.
-  for (const error of await send("key-from-elsewhere")) expect(error).toContain("so it was not sent")
-
-  broken.add("home").add("spare")
-  for (const error of await send("key-work")) expect(error).toContain("couldn't sign in")
-  // Other plugins ask which account the thread uses, and take the default without an answer.
-  const connection = await rpcs.get("session-account")!.connection!({ sessionID: "one", integrationID: "acme" })
-  expect(connection).toEqual(connections[1])
-  expect(sessions.root.metadata).toEqual(metadata)
-  expect(notices).toHaveLength(0)
+  // Its credential is of another type than the default's, so it can't be swapped in.
+  connections.push({ type: "credential", id: "other", label: "other", method: "key" })
+  sessions.root.metadata = { sessionAccount: { acme: "other" }, tallyBackupAccounts: { acme: ["home"] } }
+  const request = new Request("https://api.test", { headers: { "x-api-key": "key-work" } })
+  await hooks.get("http.request")!({ sessionID: "one", kind: "primary", model: { providerID: "acme-models" }, request })
+  expect(request.headers.get("x-api-key")).toBe("key-home")
+  expect(notices).toHaveLength(1)
 })
 
 test("matches the account header to the token after another OpenCode process switches the default", async () => {

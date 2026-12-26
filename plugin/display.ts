@@ -31,12 +31,12 @@ export const subscriptionOf = (state: State, login: Login): Subscription | undef
   state.subscriptions.find(({ id, merged }) => id === login.subscriptionId || merged.some((other) => other.id === login.subscriptionId))
 
 /**
- * What is left of the account-wide window closest to its limit, such as "42% left, resets in 2h 10m". On an account that
- * bills beyond its plan, passing a single model's limit costs money, so those windows count too.
+ * What is left of the account-wide window closest to its limit, such as "42% left, resets in 2h 10m". With extra usage
+ * on, passing a single model's limit costs money, so those windows count too.
  */
 export function tightest(subscription: Subscription | undefined, now: number): string | undefined {
   if (subscription?.kind === "api_key") return "API key"
-  const paid = subscription && billsBeyondPlan(subscription)
+  const paid = subscription?.usage?.extraUsage?.enabled
   let least: Window | undefined
   for (const window of subscription?.usage?.windows ?? []) {
     if ((window.scope !== "account" && !paid) || window.resetPassed || window.remainingPercent === null) continue
@@ -47,18 +47,11 @@ export function tightest(subscription: Subscription | undefined, now: number): s
   return [`${remaining(least)}${model}`, reset(least, now)].filter(Boolean).join(", ")
 }
 
-/** Whether requests past the plan's limits cost money instead of being refused. Tally's server has the same rule. */
-export function billsBeyondPlan(subscription: Subscription): boolean {
-  const { extraUsage, credits } = subscription.usage ?? {}
-  return !!extraUsage?.enabled || !!credits?.unlimited || Number(credits?.balance ?? 0) > 0
-}
-
 /** Whether a limit that matters is at or below `percent` remaining. A single model's counts only where passing it costs money. */
-export function usedUp(subscription: Subscription, percent: number): boolean {
-  const paid = billsBeyondPlan(subscription)
-  return !!subscription.usage?.windows.some(
+export function usedUp({ usage }: Subscription, percent: number): boolean {
+  return !!usage?.windows.some(
     ({ scope, resetPassed, remainingPercent }) =>
-      (scope === "account" || paid) && !resetPassed && remainingPercent !== null && remainingPercent <= percent,
+      (scope === "account" || usage.extraUsage?.enabled) && !resetPassed && (remainingPercent ?? 100) <= percent,
   )
 }
 

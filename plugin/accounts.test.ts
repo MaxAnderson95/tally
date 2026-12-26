@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test"
 import { createAccounts, Refused, type Context } from "./accounts.ts"
 import { fixture } from "./fixture.ts"
 import { refusal } from "./server.ts"
-import type { State } from "./tally.ts"
 import { accountLines, threadChoices } from "./tui.tsx"
 
 interface FakeSession {
@@ -15,32 +14,10 @@ const work = { type: "credential", id: "cred_work", label: "Work", method: "oaut
 const home = { type: "credential", id: "cred_home", label: "Personal", method: "oauth" } as const
 const api = { type: "credential", id: "cred_api", label: "API", method: "key" } as const
 
-/** Tally's state for the harness's accounts, with failover at 10% left. An account without `left` was never read. */
-function usage(accounts: Record<string, { left?: number; extra?: boolean | null; key?: boolean }>): State {
-  const state = fixture()
-  const machine = state.machines.find(({ id }) => id === state.machineId)!
-  const [login] = machine.logins
-  const [subscription] = state.subscriptions
-  const [window] = subscription!.usage!.windows
-  machine.failover = [{ integration: "anthropic", thresholdPercent: 10 } as (typeof machine.failover)[number]]
-  machine.logins = Object.keys(accounts).map((id) => ({ ...login!, id, subscriptionId: `sub_${id}` }))
-  state.subscriptions = Object.entries(accounts).map(([id, { left, extra = false, key }]) => ({
-    ...subscription!,
-    kind: key ? "api_key" : "subscription",
-    id: `sub_${id}`,
-    usage:
-      left === undefined
-        ? null
-        : {
-            ...subscription!.usage!,
-            windows: [{ ...window!, remainingPercent: left }],
-            extraUsage: { enabled: extra, used: null, limit: null },
-          },
-  }))
-  return state
-}
+const third = { ...home, id: "cred_third", label: "Third" }
 
-function harness(options: { broken?: string[]; id?: string; state?: () => State } = {}) {
+/** `left` is what Tally shows as remaining for each account, with failover at 10%. Without it Tally doesn't answer. */
+function harness(options: { broken?: string[]; id?: string; left?: Record<string, number>; onUsage?: () => void } = {}) {
   const sessions = new Map<string, FakeSession>([
     ["root", { id: "root", metadata: { other: 1 } }],
     ["child", { id: "child", parentID: "root", metadata: { sessionAccount: { anthropic: "cred_stale" } } }],
@@ -72,8 +49,21 @@ function harness(options: { broken?: string[]; id?: string; state?: () => State 
   } as unknown as Context
   const tally = {
     state: async () => {
-      if (!options.state) throw new Error("Tally is not running")
-      return options.state()
+      options.onUsage?.()
+      if (!options.left) throw new Error("Tally is not running")
+      const state = fixture()
+      const machine = state.machines.find(({ id }) => id === state.machineId)!
+      const [login] = machine.logins
+      const [subscription] = state.subscriptions
+      const usage = subscription!.usage!
+      machine.failover = [{ integration: integration.id, thresholdPercent: 10 } as (typeof machine.failover)[number]]
+      machine.logins = Object.keys(options.left).map((id) => ({ ...login!, id, subscriptionId: `sub_${id}` }))
+      state.subscriptions = Object.entries(options.left).map(([id, remainingPercent]) => ({
+        ...subscription!,
+        id: `sub_${id}`,
+        usage: { ...usage, windows: [{ ...usage.windows[0]!, remainingPercent }] },
+      }))
+      return state
     },
   }
   return { accounts: createAccounts(ctx, tally), sessions, integration, notices }
@@ -124,8 +114,6 @@ describe("accounts", () => {
     expect(notices).toHaveLength(1)
   })
 
-  const third = { ...home, id: "cred_third", label: "Third" }
-
   test("uses the first backup that can sign in, right away and with one notice", async () => {
     const { accounts, sessions, integration, notices } = harness({ broken: ["cred_home"] })
     integration.connections.push(third as never)
@@ -134,72 +122,52 @@ describe("accounts", () => {
       tallyBackupAccounts: { anthropic: ["cred_home", "cred_third"] },
     }
     expect((await accounts.pinned("child", "anthropic"))?.connection.label).toBe("Third")
-    expect(sessions.get("root")?.metadata).toEqual({
-      sessionAccount: { anthropic: "cred_third" },
-      tallyBackupAccounts: { anthropic: ["cred_home"] },
-    })
     expect(notices).toHaveLength(1)
   })
 
-  test("keeps the pin and its backups through a sign-in outage, and doesn't use the default", async () => {
-    for (const state of [undefined, () => usage({ cred_third: { left: 0 } })]) {
-      const { accounts, sessions, integration, notices } = harness({ broken: ["cred_home", "cred_third"], state })
-      integration.connections.push(third as never)
-      const metadata = {
-        sessionAccount: { anthropic: "cred_home" },
-        tallyBackupAccounts: { anthropic: ["cred_third"] },
-      }
-      sessions.get("root")!.metadata = metadata
-      expect(await accounts.pinned("child", "anthropic")).toEqual({
-        connection: home,
-        problem: expect.stringContaining('"Personal" couldn\'t sign in'),
-      })
-      expect(sessions.get("root")?.metadata).toEqual(metadata)
-      expect(notices).toHaveLength(0)
+  test("carries on with the default through a sign-in outage and keeps the backups", async () => {
+    const { accounts, sessions, integration, notices } = harness({ broken: ["cred_home", "cred_third"] })
+    integration.connections.push(third as never)
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_third"] },
     }
+    expect((await accounts.pinned("child", "anthropic"))?.connection.label).toBe("Work")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_work" },
+      tallyBackupAccounts: { anthropic: ["cred_third"] },
+    })
+    expect(notices.map((item) => item.description)).toEqual([
+      'Anthropic account "Personal" couldn\'t sign in. This thread now uses the default account, "Work".',
+    ])
   })
 
-  test("skips used-up backups and leaves one that can or might cost money for last", async () => {
-    const move = async (left: Parameters<typeof usage>[0], broken?: string[]) => {
-      const { accounts, sessions, integration } = harness({ state: () => usage(left), broken })
+  test("skips used-up backups, and takes an API key only when no subscription is left", async () => {
+    const move = async (left?: Record<string, number>) => {
+      const { accounts, sessions, integration } = harness({ left })
       integration.connections.push(third as never)
-      const metadata = {
+      sessions.get("root")!.metadata = {
         sessionAccount: { anthropic: "cred_home" },
         tallyBackupAccounts: { anthropic: ["cred_api", "cred_third"] },
       }
-      sessions.get("root")!.metadata = metadata
-      const moved = await accounts.fallBack("root", "anthropic", home, "is out of usage")
-      if (!moved) expect(sessions.get("root")?.metadata).toEqual(metadata)
-      return moved && (sessions.get("root")?.metadata as typeof metadata).sessionAccount.anthropic
+      expect(await accounts.fallBack("root", "anthropic", home, "is out of usage")).toBe(true)
+      return (await accounts.pinned("root", "anthropic"))?.connection.label
     }
-    // Never read.
-    expect(await move({ cred_api: {}, cred_third: { left: 50 } })).toBe("cred_third")
-    expect(await move({ cred_api: { left: 90, extra: true }, cred_third: { left: 50 } })).toBe("cred_third")
-    expect(await move({ cred_api: { left: 90, extra: null }, cred_third: { left: 50 } })).toBe("cred_third")
-    expect(await move({ cred_api: { key: true }, cred_third: { left: 50, extra: true } })).toBe("cred_third")
-    // The failover threshold counts as used up.
-    expect(await move({ cred_api: { key: true }, cred_third: { left: 9 } })).toBe("cred_api")
-    expect(await move({ cred_api: { left: 9 }, cred_third: { left: 9 } })).toBe(false)
-    // An outage of the free one is no reason to pay.
-    expect(await move({ cred_api: {}, cred_third: { left: 50 } }, ["cred_third"])).toBe(false)
+    expect(await move()).toBe("Third")
+    expect(await move({ cred_third: 50 })).toBe("Third")
+    // Tally's failover threshold counts as used up.
+    expect(await move({ cred_third: 9 })).toBe("API")
+    expect(await move({ cred_third: 9, cred_api: 0 })).toBe("Work")
   })
 
-  test("leaves a pin alone whose backups changed while it looked for one", async () => {
-    const { accounts, sessions, integration, notices } = harness({
-      state: () => {
-        sessions.get("root")!.metadata = changed
-        return usage({})
-      },
+  test("leaves the pin alone when the backup was removed while it looked for one", async () => {
+    const metadata = { sessionAccount: { anthropic: "cred_home" } }
+    const { accounts, sessions, notices } = harness({
+      onUsage: () => void (sessions.get("root")!.metadata = metadata),
     })
-    integration.connections.push(third as never)
-    const pin = (...backups: string[]) => ({
-      sessionAccount: { anthropic: "cred_home" },
-      tallyBackupAccounts: { anthropic: backups },
-    })
-    const changed = pin("cred_api")
-    sessions.get("root")!.metadata = pin("cred_third")
+    sessions.get("root")!.metadata = { ...metadata, tallyBackupAccounts: { anthropic: ["cred_api"] } }
     expect(await accounts.fallBack("root", "anthropic", home, "is out of usage")).toBe(false)
-    expect(sessions.get("root")?.metadata).toEqual(changed)
+    expect(sessions.get("root")?.metadata).toEqual(metadata)
     expect(notices).toHaveLength(0)
   })
 
@@ -209,19 +177,6 @@ describe("accounts", () => {
     integration.connections = [api, work, home]
     expect(await accounts.pinned("root", "openai")).toBeUndefined()
     expect(notices).toHaveLength(1)
-  })
-
-  test("keeps a pin whose backups don't fit the new default, instead of moving to it", async () => {
-    const { accounts, sessions, integration, notices } = harness({ id: "openai" })
-    integration.connections = [api, work, home]
-    const metadata = {
-      sessionAccount: { openai: "cred_home" },
-      tallyBackupAccounts: { openai: ["cred_work"] },
-    }
-    sessions.get("root")!.metadata = metadata
-    expect(await accounts.pinned("root", "openai")).toHaveProperty("problem")
-    expect(sessions.get("root")?.metadata).toEqual(metadata)
-    expect(notices).toHaveLength(0)
   })
 
   test("falls back through usable backups, each once, and then to the default", async () => {

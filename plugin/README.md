@@ -57,13 +57,13 @@ A pin lasts until it is changed. Subagents use their parent thread's account, an
 Two things move a pinned thread:
 
 - **Before the account runs out:** the Tally server moves the thread to its first backup with usage left, and the account it left becomes the last backup. The threshold is the one set for failover, 2% remaining unless changed. A thread on an account with extra usage on moves to the default account when no backup is ready. See [Pinned threads](../docs/SERVER.md#pinned-threads).
-- **When a request fails** because the account was removed, can't sign in or is out of usage: the plugin moves the thread to its next backup, or to the default account if it has none, retries the request and adds a notice to the transcript. It skips backups that Tally shows as used up, takes one that can bill beyond its plan (extra usage or credits) only when every other one is used up, leaves API keys for last, and does not add the refused account to the list. Without an answer from Tally it uses the list order. When no backup can take over, the request fails and the thread keeps its accounts.
+- **When a request fails** because the account was removed, can't sign in or is out of usage: the plugin moves the thread to its next backup, or to the default account without one, retries the request and adds a notice to the transcript. It skips backups that Tally shows as used up or that can't sign in, and takes an API key only after every subscription. The refused account is not added to the list. A thread that moves to the default account keeps its unused backups, and is then pinned to that account.
 
 The thread does not go back by itself.
 
 - Both accounts must sign in the same way: subscription to subscription, or API key to API key. Anthropic is the exception when `opencode-claude-auth` is installed, which sends each request in the format its account needs.
 - While the default Anthropic account is a subscription, OpenCode shows no cost for any Claude thread, including one billed to an API key.
-- Providers that sign requests instead of sending a token, such as Amazon Bedrock, can't be switched. A pinned thread's requests fail until it is returned to the default account.
+- Providers that sign requests instead of sending a token, such as Amazon Bedrock, can't be switched. The thread falls back to the default account with a notice.
 - The model list and model settings still come from the default account.
 - Only a thread's own model requests are switched. Image and video generation use the default account.
 - Prompt caches belong to an account, so the first request after a switch re-reads the whole thread uncached.

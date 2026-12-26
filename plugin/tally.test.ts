@@ -300,11 +300,6 @@ describe("display", () => {
     expect(pinsText(state, mac, [pin], NOW)).not.toContain("NEEDS ATTENTION")
     state.subscriptions[0].usage!.extraUsage = { enabled: true, used: null, limit: null }
     expect(pinsText(state, mac, [pin], NOW)).toContain("NEEDS ATTENTION: low; 3% left for Opus, resets in 2d 2h; extra usage is on")
-    state.subscriptions[0].usage!.extraUsage = null
-    state.subscriptions[0].usage!.credits = { unlimited: false, balance: "5.00" }
-    expect(pinsText(state, mac, [pin], NOW)).toContain("NEEDS ATTENTION: low; 3% left for Opus")
-    state.subscriptions[0].usage!.windows[2].resetPassed = true
-    expect(pinsText(state, mac, [pin], NOW)).not.toContain("NEEDS ATTENTION")
     mac.logins[0].needsSignIn = true
     expect(pinsText(state, mac, [pin], NOW)).toContain("NEEDS ATTENTION: needs sign-in")
   })
