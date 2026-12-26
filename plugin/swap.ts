@@ -23,24 +23,25 @@ export function carries(target: Target, credential: Credential): boolean {
 }
 
 /**
- * Rewrites a request built with one credential to use another, by replacing the first credential's token and saved
- * account identifiers wherever they appear. Returns undefined when the request does not carry the first credential's
- * token, which means the provider authenticates some other way (request signing, a configured key).
+ * Rewrites a request to authenticate as `to`, by replacing the token of whichever of the `others` it carries, and every
+ * account identifier saved with the others wherever it appears. The identifiers can belong to a different account than
+ * the token: OpenCode reads the token for each request, but keeps the ChatGPT account header it loaded a location with
+ * when another OpenCode process switches the default. Returns undefined when the request carries none of the tokens,
+ * which means the provider authenticates some other way (request signing, a configured key).
  */
-export function swapCredential(target: Target, from: Credential | undefined, to: Credential): Target | undefined {
+export function swapCredential(target: Target, others: Credential[], to: Credential): Target | undefined {
   const next = secret(to)
-  if (!next) return undefined
-  // Another plugin already authenticated this request as the pinned account.
-  if (carries(target, to)) return target
-  const previous = from && secret(from)
-  if (!previous || from.type !== to.type || !carries(target, from)) return undefined
+  const sender = [to, ...others].find((credential) => credential.type === to.type && carries(target, credential))
+  const previous = sender && secret(sender)
+  if (!next || !previous) return undefined
 
   let url = target.url.replaceAll(previous, next)
   const headers = Object.fromEntries(
     Object.entries(target.headers).map(([name, value]) => [name, value.replaceAll(previous, next)]),
   )
-  for (const [key, value] of Object.entries(from.metadata ?? {})) {
-    if (typeof value !== "string" || value.length < MIN_IDENTIFIER) continue
+  const own = new Set(Object.values(to.metadata ?? {}))
+  for (const [key, value] of others.flatMap((credential) => Object.entries(credential.metadata ?? {}))) {
+    if (typeof value !== "string" || value.length < MIN_IDENTIFIER || own.has(value)) continue
     const replacement = to.metadata?.[key]
     for (const [name, header] of Object.entries(headers)) {
       if (header !== value) continue

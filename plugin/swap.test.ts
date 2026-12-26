@@ -8,7 +8,7 @@ const key = (value: string) => ({ type: "key", key: value }) as Credential
 describe("swapCredential", () => {
   test("replaces a bearer token and leaves other headers alone", () => {
     const target = { url: "https://api.test/v1", headers: { authorization: "Bearer work-token", accept: "*/*" } }
-    expect(swapCredential(target, oauth("work-token"), oauth("home-token"))).toEqual({
+    expect(swapCredential(target, [oauth("work-token")], oauth("home-token"))).toEqual({
       url: "https://api.test/v1",
       headers: { authorization: "Bearer home-token", accept: "*/*" },
     })
@@ -16,7 +16,7 @@ describe("swapCredential", () => {
 
   test("replaces an API key in whichever header or query string carries it", () => {
     const target = { url: "https://api.test/v1?key=work-key", headers: { "x-api-key": "work-key" } }
-    expect(swapCredential(target, key("work-key"), key("home-key"))).toEqual({
+    expect(swapCredential(target, [key("work-key")], key("home-key"))).toEqual({
       url: "https://api.test/v1?key=home-key",
       headers: { "x-api-key": "home-key" },
     })
@@ -26,25 +26,41 @@ describe("swapCredential", () => {
     const from = oauth("work-token", { accountID: "acct-work-1" })
     const headers = { authorization: "Bearer work-token", "chatgpt-account-id": "acct-work-1" }
     const url = "https://api.test/accounts/acct-work-1/run"
-    expect(swapCredential({ url, headers }, from, oauth("home-token", { accountID: "acct-home-1" }))).toEqual({
+    expect(swapCredential({ url, headers }, [from], oauth("home-token", { accountID: "acct-home-1" }))).toEqual({
       url: "https://api.test/accounts/acct-home-1/run",
       headers: { authorization: "Bearer home-token", "chatgpt-account-id": "acct-home-1" },
     })
-    expect(swapCredential({ url: "https://api.test", headers }, from, oauth("home-token"))?.headers).toEqual({
+    expect(swapCredential({ url: "https://api.test", headers }, [from], oauth("home-token"))?.headers).toEqual({
       authorization: "Bearer home-token",
     })
   })
 
+  test("corrects an account identifier left over from an account other than the token's", () => {
+    const work = oauth("work-token", { accountID: "acct-work-1" })
+    const home = oauth("home-token", { accountID: "acct-home-1" })
+    const third = oauth("third-token", { accountID: "acct-third-1" })
+    const request = (token: string, account: string) => ({
+      url: "https://api.test",
+      headers: { authorization: `Bearer ${token}`, "chatgpt-account-id": account },
+    })
+    expect(swapCredential(request("home-token", "acct-work-1"), [work, third], home)).toEqual(
+      request("home-token", "acct-home-1"),
+    )
+    expect(swapCredential(request("work-token", "acct-third-1"), [work, third], home)).toEqual(
+      request("home-token", "acct-home-1"),
+    )
+  })
+
   test("keeps a request another plugin already authenticated as the pinned account", () => {
     const target = { url: "https://api.test", headers: { authorization: "Bearer home-token" } }
-    expect(swapCredential(target, key("work-key"), oauth("home-token"))).toBe(target)
+    expect(swapCredential(target, [key("work-key")], oauth("home-token"))).toEqual(target)
   })
 
   test("refuses a request that doesn't carry the default token, or accounts of different kinds", () => {
     const signed = { url: "https://api.test", headers: { authorization: "AWS4-HMAC-SHA256 abc" } }
-    expect(swapCredential(signed, key("work-key"), key("home-key"))).toBeUndefined()
+    expect(swapCredential(signed, [key("work-key")], key("home-key"))).toBeUndefined()
     const target = { url: "https://api.test", headers: { authorization: "Bearer work-token" } }
-    expect(swapCredential(target, oauth("work-token"), key("home-key"))).toBeUndefined()
-    expect(swapCredential(target, undefined, oauth("home-token"))).toBeUndefined()
+    expect(swapCredential(target, [oauth("work-token")], key("home-key"))).toBeUndefined()
+    expect(swapCredential(target, [], oauth("home-token"))).toBeUndefined()
   })
 })
