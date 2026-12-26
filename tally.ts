@@ -8,11 +8,20 @@ export type State = Schemas["State"]
 export type Machine = Schemas["Machine"]
 export type Login = Schemas["Login"]
 export type Subscription = Schemas["Subscription"]
+export type ThreadPin = Schemas["ThreadPin"]
 export type Window = Schemas["Window"]
 export type ObservedWindow = Schemas["Observation"]["windows"][number]
 
 /** A failed call, with a message written for the user. */
-export class TallyError extends Error {}
+export class TallyError extends Error {
+  constructor(
+    message: string,
+    /** Tally's fault code, when Tally answered. */
+    readonly code?: string,
+  ) {
+    super(message)
+  }
+}
 
 /** The Tally server this OpenCode process talks to. */
 export interface Tally {
@@ -21,6 +30,11 @@ export interface Tally {
   request(method: string, path: string, body?: unknown): Promise<unknown>
   /** Makes a login its machine's default account. */
   activate(machineID: string, loginID: string): Promise<State>
+  /** The pinned threads on a machine, most recently used first. */
+  threadPins(machineID: string): Promise<ThreadPin[]>
+  /** Pins a thread, named by an OpenCode session or T3 Code thread ID. */
+  pinThread(machineID: string, threadID: string, integration: string, loginID: string, backups: string[]): Promise<void>
+  unpinThread(machineID: string, threadID: string, integration: string): Promise<void>
   /** Reports usage seen in a provider's response. Never rejects. */
   observe(loginID: string, windows: ObservedWindow[]): Promise<void>
 }
@@ -59,12 +73,16 @@ export function createTally(env: Record<string, string | undefined> = process.en
         throw new TallyError(signal.aborted ? `Tally at ${base} did not answer in time.` : `Tally is not running at ${base}.`)
       })
     const json = response.headers.get("content-type")?.includes("json") ? parse(text) : undefined
-    if (!response.ok)
-      throw new TallyError((json as Schemas["ErrorResponse"] | undefined)?.error?.message ?? `Tally answered ${response.status}.`)
+    if (!response.ok) {
+      const fault = (json as Schemas["ErrorResponse"] | undefined)?.error
+      throw new TallyError(fault?.message ?? `Tally answered ${response.status}.`, fault?.code)
+    }
     return json ?? (text || undefined)
   }
 
   const state = async () => (await request("GET", "/state")) as State
+  const pinPath = (...[machine, thread, integration]: [string, string, string]) =>
+    `/machines/${encodeURIComponent(machine)}/threads/${encodeURIComponent(thread)}/pins/${encodeURIComponent(integration)}`
   let machineID: string | undefined
 
   return {
@@ -72,6 +90,14 @@ export function createTally(env: Record<string, string | undefined> = process.en
     request,
     activate: async (machineID, loginID) =>
       (await request("POST", `/machines/${encodeURIComponent(machineID)}/active`, { loginId: loginID })) as State,
+    threadPins: async (machineID) =>
+      ((await request("GET", `/machines/${encodeURIComponent(machineID)}/thread-pins`)) as Schemas["ThreadPins"]).pins,
+    async pinThread(machineID, threadID, integration, loginID, backups) {
+      await request("PUT", pinPath(machineID, threadID, integration), { loginId: loginID, backupLoginIds: backups })
+    },
+    async unpinThread(machineID, threadID, integration) {
+      await request("DELETE", pinPath(machineID, threadID, integration))
+    },
     async observe(loginID, windows) {
       try {
         machineID ??= (await state()).machineId

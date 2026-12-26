@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 import { Refused, type Accounts } from "./accounts.ts"
-import { statusText, subscriptionOf } from "./display.ts"
-import { TallyError, type State, type Tally } from "./tally.ts"
+import { pinsText, statusText, subscriptionOf } from "./display.ts"
+import { TallyError, type Login, type Machine, type State, type Tally } from "./tally.ts"
 
 type ToolEditor = Parameters<Parameters<Parameters<Plugin.Plugin["setup"]>[0]["tool"]["transform"]>[0]>[0]
 
@@ -15,56 +15,107 @@ export async function activate(tally: Tally, machineID: string, loginID: string)
   return `${machine?.name ?? machineID} uses the ${login?.integration ?? "chosen"} account "${login?.label ?? loginID}" by default. Threads pinned to an account are unchanged.`
 }
 
-async function switchMachine(tally: Tally, account: string, provider?: string, name?: string): Promise<string> {
-  const state = await tally.state()
-  const machine = state.machines.find((item) => (name ? item.id === name || same(item.name, name) : item.id === state.machineId))
-  if (!machine)
-    throw new Refused(`No machine is called "${name}". Machines: ${state.machines.map((item) => item.name).join(", ")}.`)
-  const logins = machine.logins.filter((login) => !provider || same(login.integration, provider))
-  const matches = logins.filter(
-    (login) => login.id === account || [login.label, subscriptionOf(state, login)?.name].some((value) => value && same(value, account)),
-  )
-  if (matches.length !== 1)
-    throw new Refused(
-      `${matches.length ? "Several accounts match" : "No account matches"} "${account}" on ${machine.name}. Accounts there: ${accountList(logins)}.${matches.length ? " Give the provider too." : ""}`,
-    )
-  return activate(tally, machine.id, matches[0].id)
-}
-
-const accountList = (logins: State["machines"][number]["logins"]) =>
+const list = (logins: Login[]) =>
   logins.map((login) => `"${login.label}" (${login.integration}${login.active ? ", active" : ""}, ${login.id})`).join(", ") || "none"
 
-async function switchThread(accounts: Accounts, sessionID: string, account: string, provider?: string): Promise<string> {
-  const all = await accounts.list(sessionID)
-  const scoped = provider ? all.filter((item) => same(item.id, provider) || same(item.name, provider)) : all
-  if (same(account, "default")) {
-    const targets = provider ? scoped : scoped.filter((item) => item.pinned)
-    if (!targets.length) return "This thread already follows the default account."
-    const results: string[] = []
-    for (const item of targets) results.push(await accounts.set(sessionID, item.id, null))
-    return results.join("\n")
-  }
-  const matches = scoped.flatMap((item) =>
-    item.accounts.filter((entry) => entry.id === account || same(entry.label, account)).map((entry) => ({ item, entry })),
+/** The logins on a machine that a label, subscription name or ID stands for. */
+const matching = (state: State, machine: Machine, account: string, provider?: string) =>
+  machine.logins.filter(
+    (login) =>
+      (!provider || same(login.integration, provider)) &&
+      (login.id === account || [login.label, subscriptionOf(state, login)?.name].some((value) => value && same(value, account))),
   )
-  if (matches.length !== 1) {
-    const listing = all
-      .map(({ id, name, accounts, pinned }) => {
-        const rows = accounts.map((item, index) => {
-          const notes = [index === 0 && "default", item.id === pinned && "this thread"].filter(Boolean)
-          return `- ${item.label}${notes.length ? ` (${notes.join(", ")})` : ""}`
-        })
-        return [`${name} (${id})${pinned ? "" : ", this thread follows the default"}:`, ...rows].join("\n")
-      })
-      .join("\n\n")
-    throw new Refused(
-      `${matches.length ? "Several accounts match" : "No saved account matches"} "${account}". ${listing ? `Saved accounts:\n\n${listing}` : "No provider has more than one saved account."}`,
-    )
-  }
-  return accounts.set(sessionID, matches[0].item.id, matches[0].entry.id)
+
+function theLogin(state: State, machine: Machine, account: string, provider?: string): Login {
+  const matches = matching(state, machine, account, provider)
+  if (matches.length === 1) return matches[0]
+  throw new Refused(
+    `${matches.length ? "Several accounts match" : "No account matches"} "${account}" on ${machine.name}. Accounts there: ${list(machine.logins)}.${matches.length ? " Give the provider, or the account's ID." : ""}`,
+  )
 }
 
-async function threadPins(accounts: Accounts, sessionID: string): Promise<string> {
+/** The named machine, or every machine with this one first. */
+function machines(state: State, name?: string): Machine[] {
+  if (!name) return state.machines.toSorted((a, b) => Number(b.id === state.machineId) - Number(a.id === state.machineId))
+  const matches = state.machines.filter((item) => item.id === name || same(item.name, name) || same(item.defaultName, name))
+  if (matches.length === 1) return matches
+  throw new Refused(
+    `${matches.length ? "Several machines are" : "No machine is"} called "${name}". Machines: ${state.machines.map((item) => `${item.name} (${item.id})`).join(", ")}.`,
+  )
+}
+
+async function setDefault(tally: Tally, account: string, provider?: string, name?: string): Promise<string> {
+  const state = await tally.state()
+  const [machine] = machines(state, name)
+  return activate(tally, machine.id, theLogin(state, machine, account, provider).id)
+}
+
+async function listPins(tally: Tally, filter: { account?: string; provider?: string; machine?: string; archived?: boolean }): Promise<string> {
+  const state = await tally.state()
+  const sections = machines(state, filter.machine).map(async (machine) => {
+    if (machine.connection === "offline") return `${machine.name}: offline, so its pins are unknown.`
+    const wanted = filter.account && new Set(matching(state, machine, filter.account).map(({ id }) => id))
+    try {
+      const pins = (await tally.threadPins(machine.id)).filter(
+        (pin) =>
+          (filter.archived || !pin.archived) &&
+          (!filter.provider || same(pin.integration, filter.provider)) &&
+          (!wanted || wanted.has(pin.loginId) || pin.loginId === filter.account),
+      )
+      return pinsText(state, machine, pins, Date.now())
+    } catch (error) {
+      if (!(error instanceof TallyError)) throw error
+      return `${machine.name}: its pins could not be read. ${error.message}`
+    }
+  })
+  return (await Promise.all(sections)).join("\n\n")
+}
+
+/** Changes each thread on whichever machine has it. Resolves to one line per thread; a failure doesn't stop the rest. */
+async function eachThread(
+  tally: Tally,
+  threads: string[],
+  name: string | undefined,
+  change: (state: State, machine: Machine, thread: string) => Promise<string>,
+): Promise<string> {
+  const state = await tally.state()
+  const lines: string[] = []
+  for (const thread of new Set(threads)) {
+    let problem: string | undefined
+    let done: string | undefined
+    for (const machine of machines(state, name)) {
+      try {
+        done = await change(state, machine, thread)
+        break
+      } catch (error) {
+        if (!(error instanceof Refused || error instanceof TallyError)) throw error
+        if (!(error instanceof TallyError && error.code === "thread_not_found")) problem ??= `${machine.name}: ${error.message}`
+      }
+    }
+    lines.push(`- ${thread}: ${done ?? `not changed. ${problem ?? "No machine has this thread."}`}`)
+  }
+  return lines.join("\n")
+}
+
+const pin = (tally: Tally, input: { threads: string[]; account: string; backups?: string[]; provider?: string; machine?: string }) =>
+  eachThread(tally, input.threads, input.machine, async (state, machine, thread) => {
+    const login = theLogin(state, machine, input.account, input.provider)
+    const backups = (input.backups ?? []).map((account) => theLogin(state, machine, account, login.integration))
+    await tally.pinThread(machine.id, thread, login.integration, login.id, backups.map(({ id }) => id))
+    const then = backups.length ? `, then ${backups.map(({ label }) => `"${label}"`).join(", ")}` : ""
+    return `uses the ${login.integration} account "${login.label}"${then} on ${machine.name}, from its next model request.${backups.length ? "" : " It has no backups to move to when that account is used up."}`
+  })
+
+const unpin = (tally: Tally, input: { threads: string[]; provider?: string; machine?: string }) =>
+  eachThread(tally, input.threads, input.machine, async (_, machine, thread) => {
+    const integrations = new Set(machine.logins.map(({ integration }) => integration))
+    const chosen = [...integrations].filter((integration) => !input.provider || same(integration, input.provider))
+    if (!chosen.length) throw new Refused(`This machine has no ${input.provider ?? "saved"} account.`)
+    for (const integration of chosen) await tally.unpinThread(machine.id, thread, integration)
+    return `follows the active ${input.provider ? `${chosen[0]} account` : "accounts"} on ${machine.name}.`
+  })
+
+async function ownPins(accounts: Accounts, sessionID: string): Promise<string> {
   const pins = (await accounts.list(sessionID)).flatMap(({ id, accounts, pinned }) => {
     const account = accounts.find((item) => item.id === pinned)
     return account ? [`"${account.label}" for ${id}`] : []
@@ -96,10 +147,12 @@ export async function callApi(
   return typeof result === "string" ? result : JSON.stringify(result)
 }
 
+const PERMISSION = "Call it when the user asks, or when their instructions already allow it."
+
 const API_DESCRIPTION = [
-  "Call the Tally API for anything the other Tally tools don't cover, such as failover rules, warm-ups, pins, colors, recorded activity, or POST /refresh to read usage now.",
+  "Call the Tally API for anything the other Tally tools don't cover, such as failover rules, warm-ups, colors, the menu bar's accounts, recorded activity, or POST /refresh to read usage now.",
   "GET /openapi.yaml describes every endpoint and body, and GET /state holds the machine, subscription and login IDs that paths need.",
-  "Change settings only when the user asks.",
+  "Change settings only when the user asks or has given standing permission.",
   "Spending a banked reset (POST /machines/{machineId}/resets) is irreversible. That call and .../resets/{operationId}/acknowledge are refused unless userConfirmed is true.",
   "Set userConfirmed only after the user has specifically asked for that one reset or acknowledgement in this conversation. Each further one needs its own request, and low usage is never a reason by itself.",
   "Pairing codes, links and clients are not available.",
@@ -118,53 +171,108 @@ export function addTools(tools: ToolEditor, tally: Tally, accounts: Accounts) {
     }
   }
 
+  const pinned = { codemode: { pinned: true } }
+  const provider = text("Provider ID, such as anthropic. Needed only when the account name exists on several providers.")
+  const account = text("Account label as saved, subscription name, or login ID.")
+  const threads = {
+    type: "array",
+    items: { type: "string" },
+    minItems: 1,
+    description: "T3 Code thread IDs or OpenCode session IDs, on any linked machine. Defaults to this thread.",
+  } as const
+
   tools.add({
-    name: "tally_status",
+    name: "tally_usage",
     description:
-      "Show the user's AI subscription accounts: usage left in each window, when it resets, and which account is active on each machine and in this thread.",
+      "Show the user's AI subscription accounts on every machine: usage left in each window, when it resets, whether extra usage is on, and which account is active on each machine and in this thread.",
     input: { type: "object", properties: {}, additionalProperties: false },
-    options: { codemode: { pinned: true } },
+    options: pinned,
     execute: (_, call) =>
       answer(
-        async () => `${statusText(await tally.state(), Date.now())}\n\n${await threadPins(accounts, call.sessionID)}`,
+        async () => `${statusText(await tally.state(), Date.now())}\n\n${await ownPins(accounts, call.sessionID)}`,
         "Usage is not available.",
       ),
   })
 
   tools.add({
-    name: "tally_switch_account",
+    name: "tally_set_default_account",
+    description: `Change a machine's default account for a provider, which every thread there without a pin uses. ${PERMISSION}`,
+    input: {
+      type: "object",
+      properties: { account, provider, machine: text("Machine name. Defaults to this machine.") },
+      required: ["account"],
+      additionalProperties: false,
+    },
+    options: pinned,
+    execute(input) {
+      const { account, provider, machine } = input as { account: string; provider?: string; machine?: string }
+      return answer(() => setDefault(tally, account, provider, machine), "Not switched.")
+    },
+  })
+
+  tools.add({
+    name: "tally_list_pins",
+    description:
+      "List the threads pinned to an account on every machine, most recently active first: session ID and T3 thread ID, the account, its tightest limit, whether extra usage is on, backups, and what needs attention. Either ID works in tally_pin_threads, which changes a pin without unpinning first, and tally_unpin_threads. Subagents follow their thread and are not listed.",
+    input: {
+      type: "object",
+      properties: {
+        account: text("Only threads pinned to this account."),
+        provider: text("Only this provider, such as anthropic."),
+        machine: text("Only this machine."),
+        archived: { type: "boolean", description: "Include archived threads." },
+      },
+      additionalProperties: false,
+    },
+    options: pinned,
+    execute: (input) => answer(() => listPins(tally, input as Parameters<typeof listPins>[1]), "Pins are not available."),
+  })
+
+  tools.add({
+    name: "tally_pin_threads",
     description: [
-      "Switch to another saved account of a provider, such as from a work to a personal Anthropic account. Call it only when the user asks.",
-      'Scope "thread" pins only this thread and its subagents, starting with the next model request, until it is changed; account "default" unpins it.',
-      'Scope "machine" changes the default account for every thread on a machine that isn\'t pinned.',
+      "Make threads and their subagents use one account, whichever is the default, starting with the next model request. Replaces their earlier pin for that provider, backups included.",
+      "Backups are tried in order when the account is used up. A thread leaves an account with extra usage on before it bills, for the default account when no backup has usage left.",
+      PERMISSION,
     ].join(" "),
     input: {
       type: "object",
       properties: {
-        account: text('Account label as saved, or "default" to unpin this thread.'),
-        scope: { type: "string", enum: ["thread", "machine"] },
-        provider: text("Provider ID, such as anthropic. Needed only when the label exists on several providers."),
-        machine: text('Machine name, for scope "machine". Defaults to this machine.'),
+        account,
+        backups: { type: "array", items: { type: "string" }, description: "Accounts to use next, best first." },
+        threads,
+        provider,
+        machine: text("Machine the threads are on. Found by itself when left out."),
       },
-      required: ["account", "scope"],
+      required: ["account"],
       additionalProperties: false,
     },
-    options: { codemode: { pinned: true } },
-    execute(input, call) {
-      const { account, scope, provider, machine } = input as {
-        account: string
-        scope: "thread" | "machine"
-        provider?: string
-        machine?: string
-      }
-      return answer(
-        () =>
-          scope === "thread"
-            ? switchThread(accounts, call.sessionID, account, provider)
-            : switchMachine(tally, account, provider, machine),
-        "Not switched.",
-      )
+    options: pinned,
+    execute: (input, call) =>
+      answer(
+        () => pin(tally, { threads: [call.sessionID], ...(input as Omit<Parameters<typeof pin>[1], "threads">) }),
+        "Not pinned.",
+      ),
+  })
+
+  tools.add({
+    name: "tally_unpin_threads",
+    description: `Return pinned threads to their machine's default account. ${PERMISSION}`,
+    input: {
+      type: "object",
+      properties: {
+        threads,
+        provider: text("Only this provider's pin, such as anthropic. Defaults to all of them."),
+        machine: text("Machine the threads are on. Found by itself when left out."),
+      },
+      additionalProperties: false,
     },
+    options: pinned,
+    execute: (input, call) =>
+      answer(
+        () => unpin(tally, { threads: [call.sessionID], ...(input as Omit<Parameters<typeof unpin>[1], "threads">) }),
+        "Not unpinned.",
+      ),
   })
 
   tools.add({
