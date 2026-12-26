@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,12 +43,14 @@ const (
 // percentage that a test can change.
 type providers struct {
 	*testkit.Providers
-	mu   sync.Mutex
-	used map[string]string
+	mu     sync.Mutex
+	sonnet int // used percentage of every account's one-model window
+	used   map[string]string
+	paid   map[string]bool // accounts that bill beyond their plan
 }
 
 func newProviders() *providers {
-	p := &providers{Providers: testkit.NewProviders(), used: map[string]string{}}
+	p := &providers{Providers: testkit.NewProviders(), used: map[string]string{}, paid: map[string]bool{}}
 	account := func(r *http.Request) string { return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") }
 	p.Handle(profileRoute, func(r *http.Request) (int, string) {
 		return 200, `{"account":{"uuid":"` + account(r) + `"},"organization":{"uuid":"org"}}`
@@ -55,7 +58,7 @@ func newProviders() *providers {
 	p.Handle(usageRoute, func(r *http.Request) (int, string) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		return 200, `{"five_hour":{"utilization":` + p.used[account(r)] + `,"resets_at":null},"seven_day":{"utilization":10,"resets_at":null}}`
+		return 200, `{"five_hour":{"utilization":` + p.used[account(r)] + `,"resets_at":null},"seven_day":{"utilization":10,"resets_at":null},"seven_day_sonnet":{"utilization":` + strconv.Itoa(p.sonnet) + `,"resets_at":null},"extra_usage":{"is_enabled":` + strconv.FormatBool(p.paid[account(r)]) + `}}`
 	})
 	p.Respond(creditsRoute, `{"credits":[{"id":"later","status":"available","expires_at":null},{"id":"first","status":"available","expires_at":"2099-01-01T00:00:00Z"}]}`)
 	p.Respond("chatgpt.com/backend-api/wham/usage", `{"plan_type":"pro"}`)
@@ -66,6 +69,12 @@ func (p *providers) set(account, used string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.used[account] = used
+}
+
+func (p *providers) bills(account string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.paid[account] = true
 }
 
 type machine struct {
@@ -96,7 +105,7 @@ func (m *machine) start(p *providers) {
 		m.t.Fatal(err)
 	}
 	info := api.Machine{ID: m.id, Name: strings.TrimPrefix(m.id, "machine_"), OS: "linux", Version: "test"}
-	f, err := fleet.New(ctx, fleet.Config{Machine: info, StateDir: m.dir, Database: m.db.Path, Service: filepath.Join(m.dir, "service.json"),
+	f, err := fleet.New(ctx, fleet.Config{Machine: info, StateDir: m.dir, Database: m.db.Path, Service: filepath.Join(m.dir, "service.json"), T3: m.dir,
 		HTTP: &http.Client{Transport: p}, Access: clients, Log: slog.New(slog.DiscardHandler),
 		Now: func() time.Time { return time.Now().Add(time.Duration(m.ahead.Load())) }})
 	if err != nil {

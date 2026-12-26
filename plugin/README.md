@@ -1,8 +1,8 @@
 # Tally for OpenCode
 
-Tally's OpenCode plugin. It runs a thread on a different saved account, reports usage from provider responses to the Tally server, shows what is left in the prompt footer, and gives the agent Tally's tools.
+Tally's OpenCode plugin. It runs a thread on a different saved account, reports usage from provider responses to the Tally server, keeps every saved login's token fresh, shows accounts and what is left in the terminal, and gives the agent Tally's tools.
 
-It replaces the `session-account` plugin. Remove that one from your configuration, because the two answer the same calls. Existing pins carry over.
+It replaces the `session-account`, `token-refresh` and `active-provider-account` plugins. Remove them from your configuration. Existing pins carry over.
 
 Requires OpenCode 2.6.7 or later.
 
@@ -14,13 +14,15 @@ Install the dependencies in a checkout of this repository:
 cd plugin && bun install
 ```
 
-Add the directory to `plugins` in `opencode.jsonc`, then restart OpenCode:
+Add the directory to `plugins` in `opencode.jsonc`, in the same edit that removes the plugins it replaces:
 
 ```jsonc
 { "plugins": ["/path/to/tally/plugin"] }
 ```
 
-Run the Tally server on the same machine as the OpenCode server, reading the same OpenCode database. Pinning works without Tally; the rest is silent or says Tally is not running.
+A running OpenCode server applies the change within seconds, without a restart. Replies in progress continue. To go back, restore the old lines the same way; pins are kept.
+
+Run the Tally server on the same machine as the OpenCode server, reading the same OpenCode database. Without Tally, `/account`, existing pins and token refresh still work; the rest is silent or says Tally is not running.
 
 ## Settings
 
@@ -34,16 +36,21 @@ The OpenCode server reads these from its environment:
 
 ## Terminal
 
-The prompt footer shows the account this thread uses, with the account-wide window closest to its limit and its reset: `Work · 42% left, resets in 2h 10m`.
+The prompt footer shows the account this thread uses, with the account-wide window closest to its limit and its reset: `Work · 42% left, resets in 2h 10m`. The sidebar lists the account this thread uses for every provider with at least two.
 
 - `/account` pins this thread to an account. Choose **Follow default** to unpin it. From the home screen it starts a new thread, so the first message already uses the chosen account.
 - `/machine-account` changes the default account on this or a linked machine. Pinned threads keep their account.
 
 ## Tools
 
-- `tally_status`: every account with its remaining usage and resets, the active account on each machine, and this thread's pins.
-- `tally_switch_account`: pins or unpins this thread, or changes a machine's default account.
+- `tally_usage`: every account with its remaining usage, resets and whether extra usage is on, the active account on each machine, and this thread's pins.
+- `tally_set_default_account`: changes a machine's default account.
+- `tally_list_pins`: every pinned thread on every machine, with its session and T3 Code thread IDs, account, tightest limit, whether extra usage is on, and backups. It flags accounts that were removed, need sign-in or have 10% or less left, and says when a machine can't be reached. Filters by account, provider or machine; archived threads on request.
+- `tally_pin_threads`: pins one or more threads to an account, with optional backups. This thread by default.
+- `tally_unpin_threads`: returns one or more threads to the default account.
 - `tally_api`: any other call under `/api/v2`, such as failover rules or a refresh. It refuses to spend or acknowledge a banked reset unless the agent states that the user asked for that one. It always refuses pairing codes, links and clients, so no token reaches the model.
+
+Pinning a pinned thread replaces its pin. The pin tools take T3 Code thread IDs or OpenCode session IDs and find the machine themselves. One thread that fails does not stop the rest.
 
 `userConfirmed` is the agent's own statement. The plugin cannot check that the user really asked.
 
@@ -51,7 +58,12 @@ The prompt footer shows the account this thread uses, with the account-wide wind
 
 A pin lasts until it is changed. Subagents use their parent thread's account, and a fork starts with a copy of the pin.
 
-If the pinned account is removed, can't sign in, or runs out of usage, the thread returns to the default account, retries the request and adds a notice to the transcript. It does not go back by itself.
+Two things move a pinned thread:
+
+- **Before the account runs out:** the Tally server moves the thread to its first backup with usage left, and the account it left becomes the last backup. The threshold is the one set for failover, 2% remaining unless changed. A thread on an account with extra usage on moves to the default account when no backup is ready. See [Pinned threads](../docs/SERVER.md#pinned-threads).
+- **When a request fails** because the account was removed, can't sign in or is out of usage: the plugin moves the thread to its next backup, or to the default account without one, retries the request and adds a notice to the transcript. It tries each backup once and does not add the refused account to the list.
+
+The thread does not go back by itself.
 
 - Both accounts must sign in the same way: subscription to subscription, or API key to API key. Anthropic is the exception when `opencode-claude-auth` is installed, which sends each request in the format its account needs.
 - While the default Anthropic account is a subscription, OpenCode shows no cost for any Claude thread, including one billed to an API key.
@@ -64,9 +76,15 @@ If the pinned account is removed, can't sign in, or runs out of usage, the threa
 
 OpenCode picks a credential per provider and gives plugins no way to choose one per session. The plugin finds the default account's token and identifiers in each outgoing request and replaces them with the pinned account's (`swap.ts`), over HTTP and the WebSocket that OpenAI uses. `canReplace` in `rpc.ts` lists the providers that can mix subscriptions and API keys.
 
-Pins are stored in the root session's metadata as `sessionAccount: { [integrationID]: credentialID }`. Other plugins read a session's account through the `session-account` RPC method `connection`; `overage-guard` and `opencode-claude-auth` do.
+Pins are stored in the root session's metadata as `sessionAccount: { [integrationID]: credentialID }`, and their backups as `tallyBackupAccounts: { [integrationID]: credentialID[] }`. Other plugins read a session's account through the `session-account` RPC method `connection`; `overage-guard` and `opencode-claude-auth` do.
 
 Usage comes from Anthropic's and ChatGPT's response headers, and from ChatGPT's `codex.rate_limits` WebSocket event (`usage.ts`). The plugin reports it for the login whose token the request carried, at most every 10 seconds per login, or at once when a window at 5% left or less changes. A model request never waits for it.
+
+## Token refresh
+
+OpenCode refreshes a login's token only when a request uses it, so an unused account's token expires and Tally can no longer read its usage. Every two to three minutes the plugin asks OpenCode to resolve each saved login, and OpenCode refreshes the ones with under five minutes left. The plugin never handles the refresh itself. A login that fails is tried again after 15 minutes, then at doubling intervals up to 6 hours.
+
+Each server process runs one loop, however many projects are open. Refreshes, failures and recoveries are logged to `~/.local/share/opencode/token-refresh.log`, or under `$XDG_DATA_HOME`.
 
 ## Development
 

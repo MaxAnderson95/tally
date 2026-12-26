@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/MaxAnderson95/tally/api"
@@ -223,35 +224,55 @@ func target(state api.State, logins []api.Login, active api.Login, onKey bool, r
 		if i < 0 {
 			continue
 		}
-		l := logins[i]
-		if l.ID == active.ID || l.NeedsSignIn || l.SubscriptionID == active.SubscriptionID {
-			continue
+		if s, ok := takesOver(state, logins[i], active, rule.ThresholdPercent); ok && (!onKey || s.Kind == api.KindSubscription) {
+			return id
 		}
-		s, err := find(state, l.SubscriptionID)
-		if err != nil || onKey && s.Kind == api.KindAPIKey {
-			continue
-		}
-		if s.Kind == api.KindSubscription {
-			// An unused account's token expires, so an old reading is normal here.
-			// Its windows only fill up, so one that was used up still is until its
-			// reset. Any other error means the account may not work.
-			failed := s.Reading.Error != nil && s.Reading.Error.Code != "credentials_expired"
-			if s.Usage == nil || failed || usedUp(s, rule.ThresholdPercent) != "" {
-				continue
-			}
-		}
-		return l.ID
 	}
 	return ""
 }
 
-// usedUp names an account-wide window at or below the threshold.
+// takesOver reports whether a login has allowance to replace another one.
+func takesOver(state api.State, l, current api.Login, threshold float64) (api.Subscription, bool) {
+	if l.ID == current.ID || l.NeedsSignIn || l.SubscriptionID == current.SubscriptionID {
+		return api.Subscription{}, false
+	}
+	s, err := find(state, l.SubscriptionID)
+	if err != nil || s.Kind == api.KindAPIKey {
+		return s, err == nil
+	}
+	// An unused account's token expires, so an old reading is normal here. Its
+	// windows only fill up, so one that was used up still is until its reset.
+	// Any other error means the account may not work.
+	failed := s.Reading.Error != nil && s.Reading.Error.Code != "credentials_expired"
+	return s, s.Usage != nil && !failed && usedUp(s, threshold) == ""
+}
+
+// billsBeyondPlan reports whether the provider charges for requests past the
+// plan's limits instead of refusing them.
+func billsBeyondPlan(s api.Subscription) bool {
+	if s.Kind != api.KindSubscription || s.Usage == nil {
+		return false
+	}
+	if extra := s.Usage.ExtraUsage; extra != nil && extra.Enabled != nil && *extra.Enabled {
+		return true
+	}
+	credits := s.Usage.Credits
+	if credits == nil || credits.Balance == nil {
+		return credits != nil && credits.Unlimited
+	}
+	balance, err := strconv.ParseFloat(*credits.Balance, 64)
+	return credits.Unlimited || err == nil && balance > 0
+}
+
+// usedUp names a window at or below the threshold. A single model's window
+// counts only where passing it costs money.
 func usedUp(s api.Subscription, threshold float64) string {
 	if s.Usage == nil {
 		return ""
 	}
+	paid := billsBeyondPlan(s)
 	for _, w := range s.Usage.Windows {
-		if w.Scope == api.ScopeAccount && !w.ResetPassed && w.RemainingPercent != nil && *w.RemainingPercent <= threshold {
+		if (paid || w.Scope == api.ScopeAccount) && !w.ResetPassed && w.RemainingPercent != nil && *w.RemainingPercent <= threshold {
 			return w.Label
 		}
 	}

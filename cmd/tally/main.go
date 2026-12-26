@@ -154,7 +154,7 @@ func serve(ctx context.Context) error {
 	}
 	machine := api.Machine{ID: machineID, Name: cfg.Name, OS: runtime.GOOS, Version: version}
 	machines, err := fleet.New(ctx, fleet.Config{
-		Machine: machine, StateDir: cfg.StateDir, Database: cfg.Database, Service: cfg.Service,
+		Machine: machine, StateDir: cfg.StateDir, Database: cfg.Database, Service: cfg.Service, T3: cfg.T3,
 		HTTP: &http.Client{Timeout: 10 * time.Second}, Access: clients, Log: log, Now: time.Now,
 	})
 	if err != nil {

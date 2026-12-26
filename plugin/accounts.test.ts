@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { createAccounts, Refused, type Context } from "./accounts.ts"
 import { refusal } from "./server.ts"
-import { threadChoices } from "./tui.tsx"
+import { accountLines, threadChoices } from "./tui.tsx"
 
 interface FakeSession {
   id: string
@@ -99,6 +99,32 @@ describe("accounts", () => {
     expect(notices).toHaveLength(1)
   })
 
+  test("falls back through usable backups, each once, and then to the default", async () => {
+    const { accounts, sessions, integration, notices } = harness()
+    const third = { ...home, id: "cred_third", label: "Third" }
+    integration.connections = [work, home, api, third as never]
+    sessions.get("root")!.metadata = {
+      other: 1,
+      sessionAccount: { anthropic: "cred_home", openai: "gpt" },
+      tallyBackupAccounts: { anthropic: ["cred_gone", "cred_home", "cred_third", "cred_api"] },
+    }
+    expect(await accounts.fallBack("child", "anthropic", home, "is out of usage")).toBe(true)
+    // A second request that failed on the first account must not skip a backup.
+    expect(await accounts.fallBack("root", "anthropic", home, "is out of usage")).toBe(true)
+    expect(sessions.get("root")?.metadata).toEqual({
+      other: 1,
+      sessionAccount: { anthropic: "cred_third", openai: "gpt" },
+      tallyBackupAccounts: { anthropic: ["cred_api"] },
+    })
+    expect(notices.map((item) => item.description)).toEqual([
+      'Anthropic account "Personal" is out of usage. This thread now uses its backup, "Third".',
+    ])
+    await accounts.fallBack("root", "anthropic", third, "is out of usage")
+    await accounts.fallBack("root", "anthropic", api, "is out of credit")
+    expect(sessions.get("root")?.metadata).toEqual({ other: 1, sessionAccount: { openai: "gpt" } })
+    expect(notices.at(-1)?.description).toEndWith('This thread now uses the default account, "Work".')
+  })
+
   test("has nothing to fall back to when the pinned account is the default", async () => {
     const { accounts, notices } = harness()
     await accounts.set("root", "anthropic", "cred_work")
@@ -137,5 +163,17 @@ test("threadChoices lists providers with several accounts, marks the thread's an
     ["OpenAI", "Follow default", "this thread"],
     ["OpenAI", "Work", undefined],
     ["OpenAI", "Personal", undefined],
+  ])
+})
+
+test("accountLines names the account a thread uses for providers with several", () => {
+  const integrations = [
+    { id: "xai", name: "xAI", connections: [home] },
+    { id: "openai", name: "OpenAI", connections: [work, home] },
+    { id: "anthropic", name: "Anthropic", connections: [work, home, api] },
+  ]
+  expect(accountLines(integrations, { anthropic: "cred_home", openai: "cred_gone" })).toEqual([
+    "OpenAI · Work",
+    "Anthropic · Personal (this thread)",
   ])
 })

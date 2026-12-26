@@ -69,9 +69,15 @@ A linked machine that is offline keeps showing its last report. Commands for it 
 
 ## Failover
 
-Failover is off until you turn it on for a provider on a machine and list the accounts it may use, in order. When any account-wide limit of the active account has 2% or less remaining, Tally switches to the first listed account with allowance left. The threshold can be changed. An API key is used only if it is listed; because keys bill per token, Tally leaves one it chose as soon as a listed subscription has allowance again. A thread pinned to an account keeps it.
+Failover is off until you turn it on for a provider on a machine and list the accounts it may use, in order. When any account-wide limit of the active account has 2% or less remaining, Tally switches to the first listed account with allowance left. The threshold can be changed. For an account that bills beyond its plan, because extra usage is on or it holds credits, a single model's limit counts too. An API key is used only if it is listed; because keys bill per token, Tally leaves one it chose as soon as a listed subscription has allowance again. Failover does not move a thread pinned to an account.
 
 Tally reads usage about every two minutes. With the OpenCode plugin installed it also sees usage in each response, so it can switch sooner.
+
+## Pinned threads
+
+[Tally's OpenCode plugin](../plugin/README.md) lets one thread use another account than the machine's active one. The server lists and changes these pins on any linked machine, through the plugin's tools or the API (`/api/v2/machines/{machineId}/thread-pins`). It accepts an OpenCode session ID, or the ID of a T3 Code thread, which it looks up in T3 Code's database under `~/.t3`.
+
+A pin can name backup accounts. When the pinned account is used up, by the same measure as failover, the server moves the thread to the first backup with allowance left, even if the thread is idle and failover is off. The account it left becomes the last backup, so the thread can return after that one resets. Without a usable backup the thread stays, and the provider refuses it or the plugin returns it to the active account. The exception is an account that bills beyond its plan: its threads move to the active account if that has allowance. The server log names each thread it moves.
 
 ## API
 

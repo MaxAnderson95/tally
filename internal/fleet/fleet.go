@@ -37,6 +37,7 @@ type Config struct {
 	StateDir string
 	Database string // OpenCode's credential database
 	Service  string // OpenCode's service.json
+	T3       string // T3 Code's directory, to accept its thread IDs
 	HTTP     *http.Client
 	Access   *access.Store
 	Log      *slog.Logger
@@ -58,6 +59,10 @@ type Fleet struct {
 	Machine http.Handler
 
 	switching sync.Mutex // held while the active login changes
+	pinning   sync.Mutex // held while a thread's pin changes
+
+	// unmoved is when OpenCode last refused to move a session. Only step uses it.
+	unmoved map[string]time.Time
 
 	mu       sync.Mutex // guards everything below
 	shared   shared
@@ -128,6 +133,7 @@ func New(ctx context.Context, cfg Config) (*Fleet, error) {
 		seen:     map[string]*remote{},
 		peers:    map[string]*peer{},
 		dialing:  map[string]context.CancelFunc{},
+		unmoved:  map[string]time.Time{},
 	}
 	for name, value := range map[string]any{"shared": &f.shared, "failover": &f.failover, "warmups": &f.warmups,
 		"resets": &f.resets, "links": &f.links, "machines": &f.seen} {
@@ -194,6 +200,7 @@ func (f *Fleet) changed() {
 func (f *Fleet) step(ctx context.Context) {
 	f.assignColors()
 	f.runFailover(ctx)
+	f.movePinnedThreads(ctx)
 	f.runWarmups(ctx)
 	f.broadcast()
 	state := f.Snapshot()

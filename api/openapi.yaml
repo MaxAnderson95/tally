@@ -90,6 +90,48 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/State' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/thread-pins:
+    get:
+      operationId: listThreadPins
+      summary: List the threads on a machine that are pinned to an account
+      description: Most recently active first, archived threads included. Subagents use their thread's pin and are left out.
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+      responses:
+        '200':
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThreadPins' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/threads/{threadId}/pins/{integration}:
+    put:
+      operationId: pinThread
+      summary: Pin a thread to an account
+      description: >-
+        Applies from the thread's next model request and replaces its earlier pin for the integration, backups included. When the pinned account is used up, the thread moves to the first backup with allowance, and that account becomes the last backup. An account that would bill beyond its plan is left for the active account when no backup can take over.
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+        - { $ref: '#/components/parameters/threadId' }
+        - { $ref: '#/components/parameters/integration' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ThreadPinRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: unpinThread
+      summary: Return a thread to the machine's active account
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+        - { $ref: '#/components/parameters/threadId' }
+        - { $ref: '#/components/parameters/integration' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v2/machines/{machineId}/observations:
     post:
       operationId: observeUsage
@@ -352,6 +394,7 @@ components:
     integration: { name: integration, in: path, required: true, schema: { type: string } }
     subscriptionId: { name: subscriptionId, in: path, required: true, schema: { type: string } }
     operationId: { name: operationId, in: path, required: true, schema: { type: string } }
+    threadId: { name: threadId, in: path, required: true, schema: { type: string }, description: "An OpenCode session ID, or the ID of a T3 Code thread that runs one. A subagent stands for its thread." }
     clientId: { name: clientId, in: path, required: true, schema: { type: string } }
   responses:
     State:
@@ -397,12 +440,37 @@ components:
         problem: { allOf: [{ $ref: '#/components/schemas/Fault' }], nullable: true, description: Why a linked machine cannot be reached. }
         logins: { type: array, items: { $ref: '#/components/schemas/Login' } }
         failover: { type: array, items: { $ref: '#/components/schemas/Failover' } }
+    ThreadPins:
+      type: object
+      additionalProperties: false
+      required: [pins]
+      properties:
+        pins: { type: array, items: { $ref: '#/components/schemas/ThreadPin' } }
+    ThreadPin:
+      type: object
+      additionalProperties: false
+      required: [sessionId, t3ThreadId, title, integration, loginId, backupLoginIds, activeAt, archived]
+      properties:
+        sessionId: { type: string }
+        t3ThreadId: { type: string, nullable: true, description: The T3 Code thread that runs the session. }
+        title: { type: string }
+        integration: { type: string }
+        loginId: { type: string, description: The login may no longer exist. }
+        backupLoginIds: { type: array, items: { type: string }, description: "Where the thread goes when its account is used up, best first." }
+        activeAt: { type: string, format: date-time, description: The time of the thread's last message. }
+        archived: { type: boolean }
+    ThreadPinRequest:
+      type: object
+      required: [loginId, backupLoginIds]
+      properties:
+        loginId: { type: string }
+        backupLoginIds: { type: array, items: { type: string } }
     FailoverSettings:
       type: object
       required: [enabled, thresholdPercent, loginIds]
       properties: &failoverSettings
         enabled: { type: boolean }
-        thresholdPercent: { type: number, minimum: 0, maximum: 50, description: Remaining allowance at which an account counts as used up. }
+        thresholdPercent: { type: number, minimum: 0, maximum: 50, description: "Remaining allowance at which an account counts as used up. Pinned threads use it too, whether or not failover is on." }
         loginIds: { type: array, items: { type: string }, description: "The accounts it may switch to, best first." }
     Failover:
       type: object
@@ -710,7 +778,7 @@ components:
           type: string
           description: >-
             Stable, and safe to act on. Requests can answer unauthorized, forbidden, code_invalid, code_read_only,
-            not_found, invalid_request, already_linked, link_unreachable, reset_blocked, reset_conflict,
+            not_found, thread_not_found, invalid_request, already_linked, link_unreachable, reset_blocked, reset_conflict,
             credentials_expired, machine_offline, machine_no_answer, opencode_not_running or not_saved. A reset can report reset_unknown.
             Treat any other code as a failure
             and show the message.

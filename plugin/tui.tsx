@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import type { IntegrationInfo } from "@opencode/client"
 import { Plugin } from "@opencode/plugin/tui"
-import { createMemo, createSignal, Show } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
 import { subscriptionOf, tightest, usageLine } from "./display.ts"
 import {
   canReplace,
@@ -80,6 +80,20 @@ export function machineChoices(state: State, now: number): Choice<ActivateInput>
             })),
       ),
     )
+}
+
+/** Sidebar lines naming the account a thread uses for every provider with at least two. */
+export function accountLines(
+  integrations: readonly Pick<IntegrationInfo, "id" | "name" | "connections">[],
+  pins: Readonly<Record<string, string>>,
+): string[] {
+  return integrations.flatMap(({ id, name, connections }) => {
+    const accounts = connections.filter((item) => item.type === "credential")
+    if (accounts.length < 2) return []
+    const pinned = accounts.find((item) => item.id === pins[id])
+    // The host lists the default connection first.
+    return [`${name} · ${(pinned ?? accounts[0]).label}${pinned ? " (this thread)" : ""}`]
+  })
 }
 
 function reason(error: unknown): string {
@@ -177,7 +191,20 @@ export default Plugin.define({
         .then(setState)
     void refresh()
     const timer = setInterval(refresh, REFRESH_MS)
-    const stop = context.data.on("credential.switched", () => void refresh())
+    const location = locationOf(context)
+    // The host's list is not reactive to its own sync.
+    const [synced, setSynced] = createSignal(0)
+    const syncAccounts = async () => {
+      context.data.location.integration.invalidate(location)
+      await context.data.location.integration.sync(location)
+      setSynced((count) => count + 1)
+    }
+    void syncAccounts()
+    const stop = context.data.listen(({ details }) => {
+      if (details.type !== "credential.updated" && details.type !== "credential.switched") return
+      void syncAccounts()
+      void refresh()
+    })
 
     const run = (pick: (context: Plugin.Context) => Promise<void>) => () =>
       pick(context)
@@ -215,6 +242,29 @@ export default Plugin.define({
       },
     })
 
+    const pinsOf = (sessionID: string | undefined) =>
+      readPins(sessionID ? context.data.session.get(context.data.session.root(sessionID))?.metadata : undefined)
+
+    context.ui.slot({
+      prepend: "sidebar.content",
+      render(input) {
+        const lines = createMemo(() => {
+          synced()
+          return accountLines(context.data.location.integration.list(location) ?? [], pinsOf(input.sessionID))
+        })
+        return (
+          <Show when={lines().length}>
+            <box flexDirection="column">
+              <text fg={context.theme.text.base}>
+                <b>Accounts</b>
+              </text>
+              <For each={lines()}>{(line) => <text fg={context.theme.text.muted}>{line}</text>}</For>
+            </box>
+          </Show>
+        )
+      },
+    })
+
     context.ui.slot({
       append: "prompt.footer.status",
       render(input) {
@@ -222,8 +272,7 @@ export default Plugin.define({
           const current = state()
           const integration = currentIntegration(context)
           if (!current || !integration) return undefined
-          const session = input.sessionID && context.data.session.get(context.data.session.root(input.sessionID))
-          return usageLine(current, integration, session ? readPins(session.metadata)[integration] : undefined, Date.now())
+          return usageLine(current, integration, pinsOf(input.sessionID)[integration], Date.now())
         })
         return (
           <Show when={line()}>

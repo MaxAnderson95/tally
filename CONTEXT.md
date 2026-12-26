@@ -15,6 +15,8 @@ _Avoid_: credential, connection
 
 **Thread pin**: A choice of Login for one OpenCode thread, which overrides the Active Login. Distinct from **Pin**.
 
+**Backup**: A Login that a pinned thread moves to when its Subscription is nearly used up. A Thread pin can name several, best first.
+
 **Pin**: A Subscription shown in the Mac menu bar with its remaining percentages. It controls nothing else.
 
 **Link**: A connection from one Tally server to another that lets either answer for both Machines.

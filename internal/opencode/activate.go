@@ -1,8 +1,10 @@
 package opencode
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -18,33 +20,54 @@ func DefaultServicePath(stateHome string) string {
 	return filepath.Join(stateHome, "opencode", "service.json")
 }
 
-// Activate makes a credential OpenCode's default for its integration, through
-// the local service so that running sessions notice.
-func Activate(ctx context.Context, servicePath, credentialID string) error {
-	unavailable := &api.Fault{Code: "opencode_not_running", Message: "OpenCode's service is not running on this machine. Start OpenCode, then switch again."}
+var unavailable = &api.Fault{Code: "opencode_not_running", Message: "OpenCode's service is not running on this machine. Start OpenCode, then try again."}
+
+// send calls the API of OpenCode's local service. The caller closes the body.
+type send func(method string, body any, path ...string) (*http.Response, error)
+
+func connect(ctx context.Context, servicePath string) (send, error) {
 	var service struct {
 		URL      string `json:"url"`
 		Password string `json:"password"`
 	}
 	data, err := os.ReadFile(servicePath)
 	if err != nil || json.Unmarshal(data, &service) != nil {
-		return unavailable
+		return nil, unavailable
 	}
 	base, err := url.Parse(service.URL)
 	if err != nil || base.Scheme != "http" || !loopback(base.Hostname()) {
-		return &api.Fault{Code: "opencode_not_local", Message: "OpenCode's service is not a local address, so Tally will not send it a password."}
+		return nil, &api.Fault{Code: "opencode_not_local", Message: "OpenCode's service is not a local address, so Tally will not send it a password."}
 	}
 	client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	send := func(method string, path ...string) (*http.Response, error) {
-		req, err := http.NewRequestWithContext(ctx, method, base.JoinPath(path...).String(), nil)
+	return func(method string, body any, path ...string) (*http.Response, error) {
+		var content io.Reader
+		if body != nil {
+			data, err := json.Marshal(body)
+			if err != nil {
+				return nil, err
+			}
+			content = bytes.NewReader(data)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, base.JoinPath(path...).String(), content)
 		if err != nil {
 			return nil, err
 		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		req.SetBasicAuth("opencode", service.Password)
 		return client.Do(req)
-	}
+	}, nil
+}
 
-	resp, err := send(http.MethodGet, "api", "credential")
+// Activate makes a credential OpenCode's default for its integration, through
+// the local service so that running sessions notice.
+func Activate(ctx context.Context, servicePath, credentialID string) error {
+	send, err := connect(ctx, servicePath)
+	if err != nil {
+		return err
+	}
+	resp, err := send(http.MethodGet, nil, "api", "credential")
 	if err != nil {
 		return unavailable
 	}
@@ -64,7 +87,7 @@ func Activate(ctx context.Context, servicePath, credentialID string) error {
 	if !known {
 		return &api.Fault{Code: "opencode_other_database", Message: "OpenCode's running service does not have this account. It may be using another database."}
 	}
-	activated, err := send(http.MethodPost, "api", "credential", credentialID, "activate")
+	activated, err := send(http.MethodPost, nil, "api", "credential", credentialID, "activate")
 	if err == nil {
 		defer activated.Body.Close()
 	}

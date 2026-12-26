@@ -315,6 +315,32 @@ type SwitchRequest struct {
 	LoginID string `json:"loginId"`
 }
 
+// ThreadPin is the account one OpenCode thread uses instead of the active one.
+// Its subagents use it too.
+type ThreadPin struct {
+	SessionID string `json:"sessionId"`
+	// T3ThreadID is the T3 Code thread that runs the session, if one does.
+	T3ThreadID  *string `json:"t3ThreadId"`
+	Title       string  `json:"title"`
+	Integration string  `json:"integration"`
+	LoginID     string  `json:"loginId"`
+	// BackupLoginIDs are where the thread goes when its account is used up, best
+	// first.
+	BackupLoginIDs []string `json:"backupLoginIds"`
+	// ActiveAt is the time of the thread's last message.
+	ActiveAt time.Time `json:"activeAt"`
+	Archived bool      `json:"archived"`
+}
+
+type ThreadPins struct {
+	Pins []ThreadPin `json:"pins"`
+}
+
+type ThreadPinRequest struct {
+	LoginID        string   `json:"loginId"`
+	BackupLoginIDs []string `json:"backupLoginIds"`
+}
+
 type PinsRequest struct {
 	SubscriptionIDs []string `json:"subscriptionIds"`
 }

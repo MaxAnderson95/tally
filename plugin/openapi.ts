@@ -133,6 +133,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/machines/{machineId}/thread-pins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the threads on a machine that are pinned to an account
+         * @description Most recently active first, archived threads included. Subagents use their thread's pin and are left out.
+         */
+        get: operations["listThreadPins"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/machines/{machineId}/threads/{threadId}/pins/{integration}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Pin a thread to an account
+         * @description Applies from the thread's next model request and replaces its earlier pin for the integration, backups included. When the pinned account is used up, the thread moves to the first backup with allowance, and that account becomes the last backup. An account that would bill beyond its plan is left for the active account when no backup can take over.
+         */
+        put: operations["pinThread"];
+        post?: never;
+        /** Return a thread to the machine's active account */
+        delete: operations["unpinThread"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/machines/{machineId}/observations": {
         parameters: {
             query?: never;
@@ -501,16 +542,40 @@ export interface components {
             logins: components["schemas"]["Login"][];
             failover: components["schemas"]["Failover"][];
         };
+        ThreadPins: {
+            pins: components["schemas"]["ThreadPin"][];
+        };
+        ThreadPin: {
+            sessionId: string;
+            /** @description The T3 Code thread that runs the session. */
+            t3ThreadId: string | null;
+            title: string;
+            integration: string;
+            /** @description The login may no longer exist. */
+            loginId: string;
+            /** @description Where the thread goes when its account is used up, best first. */
+            backupLoginIds: string[];
+            /**
+             * Format: date-time
+             * @description The time of the thread's last message.
+             */
+            activeAt: string;
+            archived: boolean;
+        };
+        ThreadPinRequest: {
+            loginId: string;
+            backupLoginIds: string[];
+        };
         FailoverSettings: {
             enabled: boolean;
-            /** @description Remaining allowance at which an account counts as used up. */
+            /** @description Remaining allowance at which an account counts as used up. Pinned threads use it too, whether or not failover is on. */
             thresholdPercent: number;
             /** @description The accounts it may switch to, best first. */
             loginIds: string[];
         };
         Failover: {
             enabled: boolean;
-            /** @description Remaining allowance at which an account counts as used up. */
+            /** @description Remaining allowance at which an account counts as used up. Pinned threads use it too, whether or not failover is on. */
             thresholdPercent: number;
             /** @description The accounts it may switch to, best first. */
             loginIds: string[];
@@ -768,7 +833,7 @@ export interface components {
             unlimited: boolean;
         };
         Fault: {
-            /** @description Stable, and safe to act on. Requests can answer unauthorized, forbidden, code_invalid, code_read_only, not_found, invalid_request, already_linked, link_unreachable, reset_blocked, reset_conflict, credentials_expired, machine_offline, machine_no_answer, opencode_not_running or not_saved. A reset can report reset_unknown. Treat any other code as a failure and show the message. */
+            /** @description Stable, and safe to act on. Requests can answer unauthorized, forbidden, code_invalid, code_read_only, not_found, thread_not_found, invalid_request, already_linked, link_unreachable, reset_blocked, reset_conflict, credentials_expired, machine_offline, machine_no_answer, opencode_not_running or not_saved. A reset can report reset_unknown. Treat any other code as a failure and show the message. */
             code: string;
             /** @description One or two sentences to show a person. */
             message: string;
@@ -802,6 +867,8 @@ export interface components {
         integration: string;
         subscriptionId: string;
         operationId: string;
+        /** @description An OpenCode session ID, or the ID of a T3 Code thread that runs one. A subagent stands for its thread. */
+        threadId: string;
         clientId: string;
     };
     requestBodies: never;
@@ -937,6 +1004,69 @@ export interface operations {
                 "application/json": components["schemas"]["FailoverSettings"];
             };
         };
+        responses: {
+            200: components["responses"]["State"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listThreadPins: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machineId: components["parameters"]["machineId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadPins"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pinThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machineId: components["parameters"]["machineId"];
+                /** @description An OpenCode session ID, or the ID of a T3 Code thread that runs one. A subagent stands for its thread. */
+                threadId: components["parameters"]["threadId"];
+                integration: components["parameters"]["integration"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ThreadPinRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["State"];
+            default: components["responses"]["Error"];
+        };
+    };
+    unpinThread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machineId: components["parameters"]["machineId"];
+                /** @description An OpenCode session ID, or the ID of a T3 Code thread that runs one. A subagent stands for its thread. */
+                threadId: components["parameters"]["threadId"];
+                integration: components["parameters"]["integration"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: components["responses"]["State"];
             default: components["responses"]["Error"];

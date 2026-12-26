@@ -41,7 +41,7 @@ func OpenDatabase(path string) *Database {
 	d := &Database{Path: path, db: db}
 	// The columns Tally reads, as OpenCode 2.6.7 creates them.
 	d.Exec("CREATE TABLE credential (id text PRIMARY KEY, integration_id text, label text NOT NULL, value text NOT NULL, connector_id text, method_id text, active integer, time_created integer NOT NULL, time_updated integer NOT NULL)")
-	d.Exec("CREATE TABLE session_v2 (id text PRIMARY KEY, fork_session_id text, fork_boundary text, time_created integer NOT NULL)")
+	d.Exec("CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, fork_session_id text, fork_boundary text, title text, metadata text, time_created integer NOT NULL, time_updated integer NOT NULL, time_archived integer)")
 	d.Exec("CREATE TABLE session_message (id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL, seq integer NOT NULL, time_created integer NOT NULL, data text NOT NULL)")
 	return d
 }
@@ -62,10 +62,25 @@ func (d *Database) Add(id, integration, label string, active bool, value map[str
 	d.Exec("INSERT INTO credential VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?)", id, integration, label, string(data), active, d.rows, d.rows)
 }
 
+// Thread stores a session, with its metadata as JSON. A subagent has a parent.
+func (d *Database) Thread(id, parent, title, metadata string) {
+	d.rows++
+	d.Exec("INSERT INTO session_v2 (id, parent_id, title, metadata, time_created, time_updated) VALUES (?1, nullif(?2, ''), ?3, ?4, ?5, ?5)", id, parent, title, metadata, d.rows)
+}
+
+// Metadata returns a session's metadata as stored.
+func (d *Database) Metadata(session string) string {
+	var value sql.NullString
+	if err := d.db.QueryRow("SELECT metadata FROM session_v2 WHERE id = ?", session).Scan(&value); err != nil {
+		panic(err)
+	}
+	return value.String
+}
+
 // Message records one model request in a session, creating the session.
 func (d *Database) Message(session, id string, at time.Time, provider, model, tokens string) {
 	d.rows++
-	d.Exec("INSERT OR IGNORE INTO session_v2 VALUES (?, NULL, NULL, ?)", session, at.UnixMilli())
+	d.Exec("INSERT OR IGNORE INTO session_v2 (id, time_created, time_updated) VALUES (?1, ?2, ?2)", session, at.UnixMilli())
 	d.Exec("INSERT INTO session_message VALUES (?, ?, 'assistant', ?, ?, ?)", id, session, d.rows, at.UnixMilli(),
 		`{"model":{"providerID":"`+provider+`","id":"`+model+`"},"tokens":`+tokens+`}`)
 }
@@ -92,6 +107,21 @@ func (d *Database) Service(path string) *httptest.Server {
 	})
 	routes.HandleFunc("POST /api/credential/{id}/activate", func(w http.ResponseWriter, r *http.Request) {
 		d.Exec("UPDATE credential SET active = (id = ?1) WHERE integration_id = (SELECT integration_id FROM credential WHERE id = ?1)", r.PathValue("id"))
+		w.WriteHeader(http.StatusNoContent)
+	})
+	routes.HandleFunc("GET /api/session/{id}", func(w http.ResponseWriter, r *http.Request) {
+		data := map[string]any{"id": r.PathValue("id")}
+		if metadata := d.Metadata(r.PathValue("id")); metadata != "" {
+			data["metadata"] = json.RawMessage(metadata)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	})
+	routes.HandleFunc("PATCH /api/session/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Metadata json.RawMessage }
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			panic(err)
+		}
+		d.Exec("UPDATE session_v2 SET metadata = ? WHERE id = ?", string(body.Metadata), r.PathValue("id"))
 		w.WriteHeader(http.StatusNoContent)
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

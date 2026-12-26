@@ -38,6 +38,7 @@ func serve(t *testing.T) (_ *httptest.Server, _ *testkit.Database, run func()) {
 	db.Add("c2", "anthropic", "API", true, map[string]any{"type": "key", "key": "secret-value-2"})
 	db.Add("c3", "xai", "Signed out", true, map[string]any{"type": "oauth", "methodID": "device", "access": "", "refresh": "", "expires": 0})
 	dir := t.TempDir()
+	db.Thread("ses_1", "", "Thread", "")
 	service := db.Service(filepath.Join(dir, "service.json"))
 	t.Cleanup(service.Close)
 	providers.Respond("models.dev/api.json", `{}`)
@@ -129,6 +130,11 @@ func TestResponsesMatchTheOpenAPIDocument(t *testing.T) {
 		{"PUT", machine + "/failover/opencode-go", token, `{"enabled":true,"thresholdPercent":2,"loginIds":["c1"]}`, 200},
 		{"PUT", machine + "/failover/opencode-go", token, `{"enabled":true,"thresholdPercent":2,"loginIds":["c2"]}`, 400},
 		{"POST", machine + "/observations", token, `{"loginId":"c1","windows":[{"id":"rolling","usedPercent":41,"resetsAt":null}]}`, 204},
+		{"PUT", machine + "/threads/ses_1/pins/opencode-go", token, `{"loginId":"c1","backupLoginIds":[]}`, 200},
+		{"PUT", machine + "/threads/ses_2/pins/opencode-go", token, `{"loginId":"c1","backupLoginIds":[]}`, 404},
+		{"PUT", machine + "/threads/ses_1/pins/opencode-go", token, `{"loginId":"c1"}`, 400},
+		{"GET", machine + "/thread-pins", token, "", 200},
+		{"DELETE", machine + "/threads/ses_1/pins/opencode-go", token, "", 200},
 		{"POST", "/api/v2/machines/other/active", token, `{"loginId":"c2"}`, 404},
 		{"PUT", "/api/v2/pins", token, `{"subscriptionIds":[]}`, 200},
 		{"PUT", "/api/v2/pins", token, `{}`, 400},
