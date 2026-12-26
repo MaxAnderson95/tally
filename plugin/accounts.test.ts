@@ -91,6 +91,17 @@ describe("accounts", () => {
     expect(notices).toHaveLength(1)
   })
 
+  test("uses the backup right away when the pinned account can't sign in", async () => {
+    const { accounts, sessions, integration, notices } = harness({ broken: "cred_home" })
+    integration.connections.push({ ...home, id: "cred_third", label: "Third" } as never)
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_gone" },
+      tallyBackupAccounts: { anthropic: ["cred_home", "cred_third"] },
+    }
+    expect((await accounts.pinned("child", "anthropic"))?.connection.label).toBe("Third")
+    expect(notices).toHaveLength(2)
+  })
+
   test("falls back when the default changes to a different kind of login", async () => {
     const { accounts, integration, notices } = harness({ id: "openai" })
     await accounts.set("root", "openai", "cred_home")

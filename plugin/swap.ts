@@ -22,6 +22,19 @@ export function carries(target: Target, credential: Credential): boolean {
   return !!value && (target.url.includes(value) || Object.values(target.headers).some((header) => header.includes(value)))
 }
 
+// OpenCode reads the token for each request, but keeps the ChatGPT account it loaded a location with until its own process
+// switches the default. After a switch in another process the header names an account the token doesn't belong to, and
+// that account may no longer be saved, so the value is set from the account in use instead of looked up.
+function matchChatGPTAccount(target: Target, to: Credential): Target {
+  const account = to.metadata?.accountID
+  if (typeof account !== "string") return target
+  const headers = Object.entries(target.headers).map(([name, value]) => [
+    name,
+    name.toLowerCase() === "chatgpt-account-id" ? account : value,
+  ])
+  return { ...target, headers: Object.fromEntries(headers) }
+}
+
 /**
  * Rewrites a request built with one credential to use another, by replacing the first credential's token and saved
  * account identifiers wherever they appear. Returns undefined when the request does not carry the first credential's
@@ -30,8 +43,8 @@ export function carries(target: Target, credential: Credential): boolean {
 export function swapCredential(target: Target, from: Credential | undefined, to: Credential): Target | undefined {
   const next = secret(to)
   if (!next) return undefined
-  // Another plugin already authenticated this request as the pinned account.
-  if (carries(target, to)) return target
+  // The account is also the default, or another plugin already authenticated this request as it.
+  if (carries(target, to)) return matchChatGPTAccount(target, to)
   const previous = from && secret(from)
   if (!previous || from.type !== to.type || !carries(target, from)) return undefined
 
@@ -49,5 +62,5 @@ export function swapCredential(target: Target, from: Credential | undefined, to:
     }
     if (typeof replacement === "string") url = url.replaceAll(value, replacement)
   }
-  return { url, headers }
+  return matchChatGPTAccount({ url, headers }, to)
 }

@@ -35,6 +35,17 @@ describe("swapCredential", () => {
     })
   })
 
+  test("corrects a ChatGPT account header left over from an account that may no longer be saved", () => {
+    const home = oauth("home-token", { accountID: "acct-home-1" })
+    const request = (token: string, account: string) => ({
+      url: "https://api.test",
+      headers: { authorization: `Bearer ${token}`, "chatgpt-account-id": account },
+    })
+    const expected = request("home-token", "acct-home-1")
+    expect(swapCredential(request("home-token", "acct-gone-1"), home, home)).toEqual(expected)
+    expect(swapCredential(request("work-token", "acct-gone-1"), oauth("work-token"), home)).toEqual(expected)
+  })
+
   test("keeps a request another plugin already authenticated as the pinned account", () => {
     const target = { url: "https://api.test", headers: { authorization: "Bearer home-token" } }
     expect(swapCredential(target, key("work-key"), oauth("home-token"))).toBe(target)
