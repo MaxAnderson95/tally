@@ -24,15 +24,15 @@ export function carries(target: Target, credential: Credential): boolean {
 
 // OpenCode reads the token for each request, but keeps the ChatGPT account it loaded a location with until its own process
 // switches the default. After a switch in another process the header names an account the token doesn't belong to, and
-// that account may no longer be saved, so the value is set from the account in use instead of looked up.
+// that account may no longer be saved, so the value is set from the account in use instead of looked up. OpenCode sends
+// no header for a login without an account ID.
 function matchChatGPTAccount(target: Target, to: Credential): Target {
+  const name = Object.keys(target.headers).find((name) => name.toLowerCase() === "chatgpt-account-id")
+  if (!name) return target
+  const { [name]: _, ...headers } = target.headers
   const account = to.metadata?.accountID
-  if (typeof account !== "string") return target
-  const headers = Object.entries(target.headers).map(([name, value]) => [
-    name,
-    name.toLowerCase() === "chatgpt-account-id" ? account : value,
-  ])
-  return { ...target, headers: Object.fromEntries(headers) }
+  if (typeof account === "string") headers[name] = account
+  return { ...target, headers }
 }
 
 /**
