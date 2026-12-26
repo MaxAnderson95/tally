@@ -25,7 +25,7 @@ export class TallyError extends Error {
 
 /** The Tally server this OpenCode process talks to. */
 export interface Tally {
-  state(): Promise<State>
+  state(timeoutMs?: number): Promise<State>
   /** Calls a path under /api/v2. Resolves to parsed JSON, other text, or undefined without a body. */
   request(method: string, path: string, body?: unknown): Promise<unknown>
   /** Makes a login its machine's default account. */
@@ -56,10 +56,10 @@ export function createTally(env: Record<string, string | undefined> = process.en
     return value
   }
 
-  const request: Tally["request"] = async (method, path, body) => {
+  const request = async (method: string, path: string, body?: unknown, timeoutMs = TIMEOUT_MS): Promise<unknown> => {
     const headers: Record<string, string> = { authorization: `Bearer ${await token()}` }
     if (body !== undefined) headers["content-type"] = "application/json"
-    const signal = AbortSignal.timeout(TIMEOUT_MS)
+    const signal = AbortSignal.timeout(timeoutMs)
     const { response, text } = await fetch(`${base}/api/v2${path}`, {
       method,
       headers,
@@ -80,7 +80,7 @@ export function createTally(env: Record<string, string | undefined> = process.en
     return json ?? (text || undefined)
   }
 
-  const state = async () => (await request("GET", "/state")) as State
+  const state = async (timeoutMs?: number) => (await request("GET", "/state", undefined, timeoutMs)) as State
   const pinPath = (...[machine, thread, integration]: [string, string, string]) =>
     `/machines/${encodeURIComponent(machine)}/threads/${encodeURIComponent(thread)}/pins/${encodeURIComponent(integration)}`
   let machineID: string | undefined

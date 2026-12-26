@@ -47,6 +47,21 @@ export function tightest(subscription: Subscription | undefined, now: number): s
   return [`${remaining(least)}${model}`, reset(least, now)].filter(Boolean).join(", ")
 }
 
+/** Whether requests past the plan's limits cost money instead of being refused. Tally's server has the same rule. */
+export function billsBeyondPlan(subscription: Subscription): boolean {
+  const { extraUsage, credits } = subscription.usage ?? {}
+  return !!extraUsage?.enabled || !!credits?.unlimited || Number(credits?.balance ?? 0) > 0
+}
+
+/** Whether a limit that matters is at or below `percent` remaining. A single model's counts only where passing it costs money. */
+export function usedUp(subscription: Subscription, percent: number): boolean {
+  const paid = billsBeyondPlan(subscription)
+  return !!subscription.usage?.windows.some(
+    ({ scope, resetPassed, remainingPercent }) =>
+      (scope === "account" || paid) && !resetPassed && remainingPercent !== null && remainingPercent <= percent,
+  )
+}
+
 /** One line for the account a session uses: its pinned login, else the machine's active one. */
 export function usageLine(
   state: State,
@@ -70,10 +85,7 @@ export function pinsText(state: State, machine: Machine, pins: ThreadPin[], now:
   const lines = pins.map((pin) => {
     const login = machine.logins.find(({ id }) => id === pin.loginId)
     const subscription = login && subscriptionOf(state, login)
-    const low = subscription?.usage?.windows.some(
-      ({ scope, resetPassed, remainingPercent }) =>
-        (scope === "account" || subscription.usage?.extraUsage?.enabled) && !resetPassed && (remainingPercent ?? 100) <= LOW_PERCENT,
-    )
+    const low = subscription && usedUp(subscription, LOW_PERCENT)
     const attention = !login ? "account removed" : login.needsSignIn ? "needs sign-in" : low && "low"
     const facts = [
       attention && `NEEDS ATTENTION: ${attention}`,

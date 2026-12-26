@@ -44,6 +44,10 @@ describe("swapCredential", () => {
     const expected = request("home-token", "acct-home-1")
     expect(swapCredential(request("home-token", "acct-gone-1"), home, home)).toEqual(expected)
     expect(swapCredential(request("work-token", "acct-gone-1"), oauth("work-token"), home)).toEqual(expected)
+    const unnamed = oauth("home-token")
+    expect(swapCredential(request("home-token", "acct-gone-1"), unnamed, unnamed)?.headers).toEqual({
+      authorization: "Bearer home-token",
+    })
   })
 
   test("keeps a request another plugin already authenticated as the pinned account", () => {
