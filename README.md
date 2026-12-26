@@ -8,17 +8,13 @@ Requires OpenCode 2.6.7 or later.
 
 ## Install
 
-Install the dependencies in a checkout of this repository:
-
-```sh
-cd plugin && bun install
-```
-
-Add the directory to `plugins` in `opencode.jsonc`, in the same edit that removes the plugins it replaces:
+Add it to `plugins` in `opencode.jsonc`, in the same edit that removes the plugins it replaces:
 
 ```jsonc
-{ "plugins": ["/path/to/tally/plugin"] }
+{ "plugins": ["github:MaxAnderson95/tally#opencode-plugin"] }
 ```
+
+OpenCode downloads it once and keeps that version. To get a newer one, run `opencode plugin update 'github:MaxAnderson95/tally#opencode-plugin'`.
 
 A running OpenCode server applies the change within seconds, without a restart. Replies in progress continue. To go back, restore the old lines the same way; pins are kept.
 
@@ -89,9 +85,16 @@ Each server process runs one loop, however many projects are open. Refreshes, fa
 ## Development
 
 ```sh
+bun install
 bun run types   # regenerate openapi.ts after api/openapi.yaml changes
 bun run check
 bun test
 ```
 
-`go run ./cmd/tally-demo` in the repository root serves two linked machines with made-up accounts to try the plugin against. Point `TALLY_URL` and `TALLY_TOKEN` at what it prints.
+`go run ./cmd/tally-demo` in the repository root serves two linked machines with made-up accounts to try the plugin against. Point `TALLY_URL` and `TALLY_TOKEN` at what it prints. To load a checkout, list the absolute path of this directory in `plugins` instead.
+
+OpenCode cannot install a plugin from a subdirectory, so the `opencode-plugin` branch holds a copy of this directory at its root. Publish a change from an up-to-date `main`:
+
+```sh
+git push origin "$(git subtree split --prefix=plugin main):refs/heads/opencode-plugin"
+```
