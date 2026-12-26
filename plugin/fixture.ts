@@ -52,6 +52,8 @@ export function fixture(): State {
       {
         id: "machine_box",
         name: "devbox",
+        defaultName: "guhost01",
+        icon: "server",
         os: "linux",
         version: "2.0.0",
         connection: "online",
@@ -64,6 +66,8 @@ export function fixture(): State {
       {
         id: "machine_mac",
         name: "mac",
+        defaultName: "mac",
+        icon: "laptop",
         os: "darwin",
         version: "2.0.0",
         connection: "local",

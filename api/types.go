@@ -32,11 +32,33 @@ const (
 	ConnectionOffline Connection = "offline"
 )
 
+// The icons a machine can have.
+const (
+	IconLaptop      = "laptop"
+	IconDesktop     = "desktop"
+	IconMini        = "mini"
+	IconWorkstation = "workstation"
+	IconServer      = "server"
+	IconCloud       = "cloud"
+)
+
+var MachineIcons = []string{IconLaptop, IconDesktop, IconMini, IconWorkstation, IconServer, IconCloud}
+
+// MachineProfile is how a machine appears in every client.
+type MachineProfile struct {
+	// Name is empty to use the machine's DefaultName.
+	Name string `json:"name"`
+	Icon string `json:"icon"`
+}
+
 type Machine struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	OS      string `json:"os"`
-	Version string `json:"version"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// DefaultName is what the machine is called when nobody chose a name.
+	DefaultName string `json:"defaultName"`
+	Icon        string `json:"icon"`
+	OS          string `json:"os"`
+	Version     string `json:"version"`
 	// Connection is how the answering server reaches this machine. An offline
 	// machine shows what it last reported, at LastSeenAt.
 	Connection Connection `json:"connection"`
@@ -313,6 +335,32 @@ type Tokens struct {
 
 type SwitchRequest struct {
 	LoginID string `json:"loginId"`
+}
+
+// ThreadPin is the account one OpenCode thread uses instead of the active one.
+// Its subagents use it too.
+type ThreadPin struct {
+	SessionID string `json:"sessionId"`
+	// T3ThreadID is the T3 Code thread that runs the session, if one does.
+	T3ThreadID  *string `json:"t3ThreadId"`
+	Title       string  `json:"title"`
+	Integration string  `json:"integration"`
+	LoginID     string  `json:"loginId"`
+	// BackupLoginIDs are where the thread goes when its account is used up, best
+	// first.
+	BackupLoginIDs []string `json:"backupLoginIds"`
+	// ActiveAt is the time of the thread's last message.
+	ActiveAt time.Time `json:"activeAt"`
+	Archived bool      `json:"archived"`
+}
+
+type ThreadPins struct {
+	Pins []ThreadPin `json:"pins"`
+}
+
+type ThreadPinRequest struct {
+	LoginID        string   `json:"loginId"`
+	BackupLoginIDs []string `json:"backupLoginIds"`
 }
 
 type PinsRequest struct {

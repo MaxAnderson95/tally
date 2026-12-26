@@ -122,9 +122,21 @@ func (s *server) machineRoutes() http.Handler {
 	routes.HandleFunc("POST "+prefix+"active", command(func(r *http.Request, body api.SwitchRequest) error {
 		return f.Switch(r.Context(), body.LoginID)
 	}))
+	routes.HandleFunc("PUT "+prefix+"profile", command(func(_ *http.Request, body api.MachineProfile) error {
+		return f.SetProfile(body)
+	}))
 	routes.HandleFunc("PUT "+prefix+"failover/{integration}", command(func(r *http.Request, body api.FailoverSettings) error {
 		return f.SetFailover(r.PathValue("integration"), body)
 	}))
+	routes.HandleFunc("GET "+prefix+"thread-pins", func(w http.ResponseWriter, r *http.Request) {
+		answer(w)(f.ThreadPins(r.Context()))
+	})
+	routes.HandleFunc("PUT "+prefix+"threads/{threadId}/pins/{integration}", command(func(r *http.Request, body api.ThreadPinRequest) error {
+		return f.PinThread(r.Context(), r.PathValue("threadId"), r.PathValue("integration"), body)
+	}))
+	routes.HandleFunc("DELETE "+prefix+"threads/{threadId}/pins/{integration}", func(w http.ResponseWriter, r *http.Request) {
+		done(w, f.UnpinThread(r.Context(), r.PathValue("threadId"), r.PathValue("integration")))
+	})
 	routes.HandleFunc("POST "+prefix+"observations", command(func(_ *http.Request, body api.Observation) error {
 		return f.Observe(body)
 	}))
@@ -244,7 +256,7 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result := api.PairResponse{ClientID: client.ID, Access: client.Access, MachineID: s.machine.ID, MachineName: s.machine.Name}
+	result := api.PairResponse{ClientID: client.ID, Access: client.Access, MachineID: s.machine.ID, MachineName: s.fleet.Name()}
 	if body.Cookie {
 		http.SetCookie(w, sessionCookie(r, secret, int(cookieAge.Seconds())))
 	} else {
@@ -455,6 +467,7 @@ var statuses = map[string]int{
 	"code_read_only":       http.StatusForbidden,
 	"forbidden":            http.StatusForbidden,
 	"not_found":            http.StatusNotFound,
+	"thread_not_found":     http.StatusNotFound,
 	"invalid_request":      http.StatusBadRequest,
 	"already_linked":       http.StatusConflict,
 	"reset_blocked":        http.StatusConflict,

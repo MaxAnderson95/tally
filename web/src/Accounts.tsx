@@ -1,4 +1,4 @@
-import { useState, useRef, useLayoutEffect } from "react";
+import { useEffect, useState, useRef, useLayoutEffect, type ReactNode } from "react";
 import {
   api,
   type Machine,
@@ -174,13 +174,71 @@ function Facts({ s, home = false }: Account & { home?: boolean }) {
     </span>
   );
 }
-function Identity({ s, label = s.name, entries }: Account & { label?: string; entries: Login[] }) {
+/**
+ * How many threads are pinned to each login, by machine and login. A pinned thread uses its account even where another
+ * one is active. A machine that cannot answer counts none.
+ */
+function usePinned() {
+  const { state, lost, revision } = useSession();
+  const [pinned, set] = useState<Record<string, number>>({});
+  const reachable = lost
+    ? ""
+    : state.machines
+        .filter((m) => m.connection !== "offline")
+        .map((m) => m.id)
+        .join();
+  useEffect(() => {
+    if (!reachable) return;
+    let stopped = false;
+    const load = async () => {
+      const counts: Record<string, number> = {};
+      await Promise.all(
+        reachable.split(",").map(async (id) => {
+          const { pins } = await api.threadPins(id).catch(() => ({ pins: [] }));
+          for (const pin of pins)
+            if (!pin.archived) counts[id + pin.loginId] = (counts[id + pin.loginId] ?? 0) + 1;
+        }),
+      );
+      if (!stopped) set(counts);
+    };
+    void load();
+    const timer = setInterval(() => void load(), 60000);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [reachable, revision]);
+  return pinned;
+}
+function Use({ active, pinned }: { active: boolean; pinned: number }) {
+  return active ? (
+    <span className="use-tag" data-use="active">
+      <Icon name="check" size={13} />
+      In use
+    </span>
+  ) : pinned ? (
+    <span className="use-tag" data-use="pinned">
+      {pinned} pinned {pinned === 1 ? "thread" : "threads"}
+    </span>
+  ) : (
+    <span className="use-tag">Not in use</span>
+  );
+}
+function Identity({
+  s,
+  label = s.name,
+  entries,
+  use,
+}: Account & { label?: string; entries: Login[]; use: ReactNode }) {
   const caption = subtitle(accountSource(s, entries), s.plan);
   return (
     <span className="identity">
       <Mark s={s} integration={entries[0]?.integration} />
       <span>
-        <Name text={label} />
+        <span className="name-line">
+          <Name text={label} />
+          {use}
+        </span>
         {label !== caption && <small>{caption}</small>}
       </span>
     </span>
@@ -190,7 +248,7 @@ function Identity({ s, label = s.name, entries }: Account & { label?: string; en
 function Issue({ text }: { text: string }) {
   return <small className={/^(Sign|Reading)/.test(text) ? "warning" : undefined}>{text}</small>;
 }
-function AccountRow({ s, login }: Account & { login?: Login }) {
+function AccountRow({ s, login, pinned = 0 }: Account & { login?: Login; pinned?: number }) {
   const { state, lost } = useSession();
   const entries = login ? [login] : logins(state.machines, s.id).map((x) => x.l);
   const needsSignIn = entries.length > 0 && entries.every((l) => l.needsSignIn);
@@ -198,12 +256,16 @@ function AccountRow({ s, login }: Account & { login?: Login }) {
   return (
     <>
       <span className="account-head">
-        <Identity s={s} label={login?.label} entries={entries} />
+        <Identity
+          s={s}
+          label={login?.label}
+          entries={entries}
+          use={<Use active={!!login} pinned={pinned} />}
+        />
         {issue && <Issue text={issue} />}
         <Icon name="next" size={16} />
       </span>
       <Windows s={s} needsSignIn={needsSignIn} />
-      <Facts s={s} home />
     </>
   );
 }
@@ -216,31 +278,29 @@ function onMachine(m: Machine, p: Integration, subscriptions: State["subscriptio
   const current = choices.find((x) => x.l.active);
   const others = choices.filter((x) => !x.l.active);
   const best = others.find((x) => x.tier < 2 && usable(m, x.l));
-  const offer =
-    current &&
+  /** The current account is nearly out and another one clearly is not. */
+  const urgent =
+    !!current &&
     !issueOf(current.s, current.l) &&
     current.q.urgent &&
-    best &&
+    !!best &&
     !best.q.urgent &&
-    (best.tier < current.tier || (best.tier === current.tier && best.q.floor > current.q.floor))
-      ? best
-      : undefined;
-  return { m, p, current, others, best, offer };
+    (best.tier < current.tier || (best.tier === current.tier && best.q.floor > current.q.floor));
+  return { m, p, current, others, best, urgent };
 }
+type Row = ReturnType<typeof onMachine>;
 type Place = { m: Machine; p: Integration };
 function Switch({
   m,
   l,
   s,
   best = false,
-  quick = false,
   chooser = false,
   done,
 }: Account & {
   m: Machine;
   l: Login;
   best?: boolean;
-  quick?: boolean;
   chooser?: boolean;
   done: () => void;
 }) {
@@ -266,21 +326,12 @@ function Switch({
   return (
     <>
       <button
-        className={quick ? "primary quick" : best ? "primary" : "use"}
+        className={best ? "primary" : "use"}
         disabled={disabled}
         aria-label={`Use ${l.label} on ${m.name}`}
         onClick={() => (s.kind === "api_key" ? set(true) : void activate())}
       >
-        {quick ? (
-          <>
-            <span>Use</span>
-            <Name text={l.label} />
-          </>
-        ) : chooser ? (
-          "Use"
-        ) : (
-          `Use on ${m.name}`
-        )}
+        {chooser ? "Use" : `Use on ${m.name}`}
       </button>
       {ask && (
         <Modal title={`Use ${l.label} on ${m.name}?`} close={() => set(false)}>
@@ -302,13 +353,24 @@ function Switch({
 function slot(m: Machine, p: Integration) {
   return `active-${m.id}-${p}`;
 }
+function UseAnother({ m, p, current, urgent, choose }: Row & { choose: () => void }) {
+  return (
+    <button
+      className={urgent ? "primary another" : "another"}
+      aria-label={`Use another account for ${connection(p, current?.s.kind)} on ${m.name}`}
+      aria-haspopup="dialog"
+      onClick={choose}
+    >
+      Use another account
+    </button>
+  );
+}
 function Active({
-  m,
-  p,
   choose,
-  current,
-  offer,
-}: ReturnType<typeof onMachine> & { choose: () => void }) {
+  open,
+  ...row
+}: Row & { choose: () => void; open: (id: string) => void }) {
+  const { m, p, current, others } = row;
   const ref = useRef<HTMLButtonElement>(null);
   const previous = useRef(current?.l.id);
   useLayoutEffect(() => {
@@ -337,22 +399,31 @@ function Active({
         ref={ref}
         id={slot(m, p)}
         className="account-row"
-        onClick={choose}
+        onClick={() => open(s.id)}
         aria-haspopup="dialog"
       >
         <AccountRow s={s} login={l} />
       </button>
-      {offer && <Switch m={m} {...offer} quick done={() => {}} />}
+      <div className="slot-foot">
+        <Facts s={s} home />
+        {others.length > 0 && <UseAnother {...row} choose={choose} />}
+      </div>
     </div>
   );
 }
 function Chooser({
   m,
   p,
+  pinned,
   close,
   open,
   done,
-}: Place & { close: () => void; open: (id: string) => void; done: () => void }) {
+}: Place & {
+  pinned: Record<string, number>;
+  close: () => void;
+  open: (id: string) => void;
+  done: () => void;
+}) {
   const { client, state, now, lost } = useSession();
   const { current, others, best } = onMachine(m, p, state.subscriptions, now);
   const candidates = others.filter((x) => x.s.kind !== "api_key");
@@ -364,17 +435,20 @@ function Chooser({
           <button className="inspect" onClick={() => open(s.id)}>
             <Mark s={s} integration={p} />
             <span>
-              <Name text={l.label} />
+              <span className="name-line">
+                <Name text={l.label} />
+                {(l.active || pinned[m.id + l.id] > 0) && (
+                  <Use active={l.active} pinned={pinned[m.id + l.id]} />
+                )}
+              </span>
               <small>
-                {l.active
-                  ? "In use"
-                  : l === best?.l
-                    ? `Best available${l.integration === "opencode" ? " / " + connection(l.integration, s.kind) : ""}`
-                    : s.kind === "api_key"
+                {l === best?.l
+                  ? `Best available${l.integration === "opencode" ? " / " + connection(l.integration, s.kind) : ""}`
+                  : s.kind === "api_key"
+                    ? connection(l.integration, s.kind)
+                    : l.integration === "opencode"
                       ? connection(l.integration, s.kind)
-                      : l.integration === "opencode"
-                        ? connection(l.integration, s.kind)
-                        : s.plan}
+                      : s.plan}
               </small>
             </span>
             <Icon name="next" size={14} />
@@ -397,7 +471,11 @@ function Chooser({
     );
   }
   return (
-    <Modal title={`${connection(p, current?.s.kind)} on ${m.name}`} close={close}>
+    <Modal
+      title="Use another account"
+      subtitle={`${connection(p, current?.s.kind)} on ${m.name}`}
+      close={close}
+    >
       {client.access === "read" && <p>Read-only access</p>}
       {m.connection === "offline" && <p>{m.name} is offline.</p>}
       {m.openCode.error && <p className="warning">{m.openCode.error.message}</p>}
@@ -447,7 +525,7 @@ function Detail({ s, close, done }: Account & { close: () => void; done: () => v
               {l.active ? (
                 <span className="line">
                   <Icon name="check" />
-                  Active on {m.name}
+                  In use on {m.name}
                 </span>
               ) : (
                 <Switch m={m} l={l} s={s} done={done} />
@@ -469,6 +547,7 @@ export function Accounts() {
   const { state, now, client, lost } = useSession();
   const [target, choose] = useState<{ machine: string; p: Integration }>();
   const [id, open] = useState<string>();
+  const pinned = usePinned();
   const selected = state.subscriptions.find((s) => s.id === id);
   const machine = state.machines.find((m) => m.id === target?.machine);
   const close = () => {
@@ -485,25 +564,26 @@ export function Accounts() {
       .filter((p) => m.logins.some((l) => l.active && l.integration === p))
       .map((p) => {
         const row = onMachine(m, p, state.subscriptions, now);
-        return client.access === "full" && !lost ? row : { ...row, offer: undefined };
+        return client.access === "full" && !lost ? row : { ...row, urgent: false };
       }),
   }));
   const urgent = groups
     .flatMap((g) => g.rows)
     .filter((row) => row.current)
     .slice(1)
-    .flatMap(({ m, p, current, offer }) => (current && offer ? [{ m, p, current, offer }] : []));
+    .filter((row) => row.urgent);
   return (
     <>
       <h1 className="sr">Accounts</h1>
       {urgent.length > 0 && (
         <div className="urgent-list">
-          {urgent.map(({ m, p, current, offer }) => (
-            <div key={slot(m, p)} className="urgent-line">
+          {urgent.map((row) => (
+            <div key={slot(row.m, row.p)} className="urgent-line">
               <span>
-                <b>{current.l.label}</b> on {m.name}: <strong>{urgency(current.q.limiting)}</strong>
+                <b>{row.current!.l.label}</b> on {row.m.name}:{" "}
+                <strong>{urgency(row.current!.q.limiting)}</strong>
               </span>
-              <Switch m={m} {...offer} quick done={() => {}} />
+              <UseAnother {...row} choose={() => choose({ machine: row.m.id, p: row.p })} />
             </div>
           ))}
         </div>
@@ -513,7 +593,7 @@ export function Accounts() {
           return (
             <article className="panel device" key={m.id}>
               <h2>
-                <Icon name={m.os === "darwin" ? "laptop" : "server"} size={21} />
+                <Icon name={m.icon} size={21} />
                 {m.name}
                 {m.connection === "offline" && <small>Offline</small>}
               </h2>
@@ -526,7 +606,12 @@ export function Accounts() {
                 </p>
               )}
               {rows.map((row) => (
-                <Active key={row.p} {...row} choose={() => choose({ machine: m.id, p: row.p })} />
+                <Active
+                  key={row.p}
+                  {...row}
+                  open={open}
+                  choose={() => choose({ machine: m.id, p: row.p })}
+                />
               ))}
             </article>
           );
@@ -541,7 +626,14 @@ export function Accounts() {
             {other.map((s) => (
               <div className="panel" key={s.id}>
                 <button className="account-row" onClick={() => open(s.id)} aria-haspopup="dialog">
-                  <AccountRow s={s} />
+                  <AccountRow
+                    s={s}
+                    pinned={logins(state.machines, s.id).reduce(
+                      (sum, { m, l }) => sum + (pinned[m.id + l.id] ?? 0),
+                      0,
+                    )}
+                  />
+                  <Facts s={s} home />
                 </button>
               </div>
             ))}
@@ -549,7 +641,7 @@ export function Accounts() {
         </section>
       )}
       {target && machine && (
-        <Chooser m={machine} p={target.p} open={open} done={close} close={close} />
+        <Chooser m={machine} p={target.p} pinned={pinned} open={open} done={close} close={close} />
       )}
       {selected && <Detail s={selected} close={() => open(undefined)} done={close} />}
     </>

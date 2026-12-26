@@ -1,4 +1,4 @@
-import type { Login, Machine, State, Subscription, Window } from "./tally.ts"
+import type { Login, Machine, State, Subscription, ThreadPin, Window } from "./tally.ts"
 
 /** A length of time in its two largest units. */
 export function duration(ms: number): string {
@@ -30,15 +30,21 @@ export const thisMachine = (state: State): Machine | undefined => state.machines
 export const subscriptionOf = (state: State, login: Login): Subscription | undefined =>
   state.subscriptions.find(({ id, merged }) => id === login.subscriptionId || merged.some((other) => other.id === login.subscriptionId))
 
-/** What is left of the account-wide window closest to its limit, such as "42% left, resets in 2h 10m". */
+/**
+ * What is left of the account-wide window closest to its limit, such as "42% left, resets in 2h 10m". With extra usage
+ * on, passing a single model's limit costs money, so those windows count too.
+ */
 export function tightest(subscription: Subscription | undefined, now: number): string | undefined {
   if (subscription?.kind === "api_key") return "API key"
+  const paid = subscription?.usage?.extraUsage?.enabled
   let least: Window | undefined
   for (const window of subscription?.usage?.windows ?? []) {
-    if (window.scope !== "account" || window.resetPassed || window.remainingPercent === null) continue
+    if ((window.scope !== "account" && !paid) || window.resetPassed || window.remainingPercent === null) continue
     if (!least || window.remainingPercent < (least.remainingPercent ?? 100)) least = window
   }
-  return least && [remaining(least), reset(least, now)].filter(Boolean).join(", ")
+  if (!least) return undefined
+  const model = least.scope === "account" ? "" : ` for ${least.label}`
+  return [`${remaining(least)}${model}`, reset(least, now)].filter(Boolean).join(", ")
 }
 
 /** One line for the account a session uses: its pinned login, else the machine's active one. */
@@ -54,6 +60,34 @@ export function usageLine(
   return [login.label, tightest(subscriptionOf(state, login), now)].filter(Boolean).join(" · ")
 }
 
+// The remaining allowance that every Tally client shows as low.
+const LOW_PERCENT = 10
+const EXTRA_USAGE = "extra usage is on, so it bills beyond the plan"
+
+/** The threads pinned on a machine as compact text for the model, one line each. */
+export function pinsText(state: State, machine: Machine, pins: ThreadPin[], now: number): string {
+  const name = (id: string) => machine.logins.find((login) => login.id === id)?.label ?? `removed account ${id}`
+  const lines = pins.map((pin) => {
+    const login = machine.logins.find(({ id }) => id === pin.loginId)
+    const subscription = login && subscriptionOf(state, login)
+    const low = subscription?.usage?.windows.some(
+      ({ scope, resetPassed, remainingPercent }) =>
+        (scope === "account" || subscription.usage?.extraUsage?.enabled) && !resetPassed && (remainingPercent ?? 100) <= LOW_PERCENT,
+    )
+    const attention = !login ? "account removed" : login.needsSignIn ? "needs sign-in" : low && "low"
+    const facts = [
+      attention && `NEEDS ATTENTION: ${attention}`,
+      pin.archived && "archived",
+      tightest(subscription, now) ?? "usage unknown",
+      subscription?.usage?.extraUsage?.enabled && EXTRA_USAGE,
+      pin.backupLoginIds.length ? `backups ${pin.backupLoginIds.map((id) => `"${name(id)}"`).join(", ")}` : "no backups",
+      `last active ${duration(now - Date.parse(pin.activeAt))} ago`,
+    ].filter(Boolean)
+    return `- ${pin.sessionId}${pin.t3ThreadId ? ` (T3 thread ${pin.t3ThreadId})` : ""} "${pin.title}": ${pin.integration} "${name(pin.loginId)}"; ${facts.join("; ")}`
+  })
+  return [`${machine.name}:`, ...(lines.length ? lines : ["- none"])].join("\n")
+}
+
 /** Every account and machine as compact text for the model. */
 export function statusText(state: State, now: number): string {
   const subscriptions = state.subscriptions.map((subscription) => {
@@ -66,6 +100,7 @@ export function statusText(state: State, now: number): string {
       })
     const facts = kind === "api_key" ? ["no usage limits, billed per token"] : windows.length ? windows : ["usage unknown"]
     if (usage?.resetsAvailable) facts.push(`${usage.resetsAvailable} banked reset${usage.resetsAvailable === 1 ? "" : "s"}`)
+    if (usage?.extraUsage?.enabled) facts.push(EXTRA_USAGE)
     if (reading.error) facts.push(`last read failed: ${reading.error.message}`)
     else if (reading.stale && reading.observedAt) facts.push(`read ${duration(now - Date.parse(reading.observedAt))} ago`)
 

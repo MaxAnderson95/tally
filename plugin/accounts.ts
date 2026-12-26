@@ -1,5 +1,5 @@
 import type { Plugin } from "@opencode/plugin"
-import { canReplace, METADATA_KEY, readPins, type CredentialConnection } from "./rpc.ts"
+import { BACKUPS_KEY, canReplace, METADATA_KEY, readBackups, readPins, type CredentialConnection } from "./rpc.ts"
 import type { Credential } from "./swap.ts"
 
 export type Context = Pick<Parameters<Plugin.Plugin["setup"]>[0], "integration" | "session">
@@ -9,6 +9,11 @@ export interface Pinned {
   credential: Credential
 }
 
+interface Pin {
+  account?: string
+  backups: string[]
+}
+
 /** An expected refusal, with a message written for the user. */
 export class Refused extends Error {}
 
@@ -16,13 +21,13 @@ export class Refused extends Error {}
 export interface Accounts {
   /** Integrations with at least two saved accounts, and the account this session's thread is pinned to on each. */
   list(sessionID: string): Promise<{ id: string; name: string; accounts: CredentialConnection[]; pinned?: string }[]>
-  /** Pins the thread, or returns it to the default with `null`. Resolves to a sentence for the user. */
+  /** Pins the thread without backups, or returns it to the default with `null`. Resolves to a sentence for the user. */
   set(sessionID: string, integrationID: string, credentialID: string | null): Promise<string>
-  /** The usable account a session is pinned to. An account that can't be used falls back to the default first. */
+  /** The usable account a session is pinned to. An account that can't be used falls back first. */
   pinned(sessionID: string, integrationID: string): Promise<Pinned | undefined>
   /**
-   * Returns the thread to the default account, unless it already left the pinned one, and tells the user why. False
-   * when there is nothing to fall back to because the pinned account is also the default.
+   * Moves the thread to its next backup, or to the default account without one, unless it already left the pinned one,
+   * and tells the user why. False when there is nothing to fall back to because the pinned account is also the default.
    */
   fallBack(sessionID: string, integrationID: string, pinned: { id: string; label?: string }, reason: string): Promise<boolean>
 }
@@ -51,34 +56,50 @@ export function createAccounts(ctx: Context): Accounts {
   const label = (connection: { type: string; label?: string; name?: string } | undefined) =>
     connection?.label ?? connection?.name ?? "none"
 
-  /** Applies `change` to the thread's pin. Metadata updates replace the whole object, so each one re-reads it first. */
-  const write = (sessionID: string, integrationID: string, change: (current?: string) => string | undefined) => {
+  /**
+   * Applies `change` to the thread's pin, unless it returns the pin it was given. Metadata updates replace the whole
+   * object, so each one re-reads it first.
+   */
+  const write = (sessionID: string, integrationID: string, change: (current: Pin) => Pin) => {
     const result = writes.then(async () => {
       const session = await root(sessionID)
       const pins = readPins(session.metadata)
-      const current = pins[integrationID]
-      const next = change(current)
-      if (next === current) return { rootID: session.id, changed: false }
-      if (next) pins[integrationID] = next
-      else delete pins[integrationID]
-      const metadata = { ...session.metadata, [METADATA_KEY]: pins }
+      const backups = readBackups(session.metadata)
+      const current: Pin = { account: pins[integrationID], backups: backups[integrationID] ?? [] }
+      const pin = change(current)
+      if (pin === current) return { rootID: session.id, pin, changed: false }
+      delete pins[integrationID]
+      delete backups[integrationID]
+      if (pin.account) pins[integrationID] = pin.account
+      if (pin.backups.length) backups[integrationID] = pin.backups
+      const { [METADATA_KEY]: _pins, [BACKUPS_KEY]: _backups, ...metadata } = session.metadata ?? {}
+      if (Object.keys(pins).length) metadata[METADATA_KEY] = pins
+      if (Object.keys(backups).length) metadata[BACKUPS_KEY] = backups
       await ctx.session.update({ sessionID: session.id, metadata })
-      return { rootID: session.id, changed: true }
+      return { rootID: session.id, pin, changed: true }
     })
     writes = result.catch(() => {})
     return result
   }
 
   const fallBack: Accounts["fallBack"] = async (sessionID, integrationID, pinned, reason) => {
-    const { name, active } = await integration(integrationID)
-    if (active?.type === "credential" && active.id === pinned.id) return false
+    const { name, active, accounts } = await integration(integrationID)
+    const isDefault = active?.type === "credential" && active.id === pinned.id
     // Subagents share the pin and can fail together; only the first one reports it.
-    const { rootID, changed } = await write(sessionID, integrationID, (current) =>
-      current === pinned.id ? undefined : current,
-    )
-    if (!changed) return true
+    const { rootID, pin, changed } = await write(sessionID, integrationID, (current) => {
+      if (current.account !== pinned.id) return current
+      // Each backup is tried once, so accounts that all refuse can't pass a request around forever.
+      const [account, ...backups] = current.backups.filter(
+        (id) => id !== pinned.id && accounts.some((item) => item.id === id && canReplace(integrationID, item, active)),
+      )
+      return !account && isDefault ? current : { account, backups }
+    })
+    if (!changed) return pin.account !== pinned.id
     const account = pinned.label ? `${name} account "${pinned.label}"` : `The ${name} account this thread was using`
-    const message = `${account} ${reason}. This thread now uses the default account, "${label(active)}".`
+    const next = pin.account
+      ? `its backup, "${label(accounts.find((item) => item.id === pin.account))}"`
+      : `the default account, "${label(active)}"`
+    const message = `${account} ${reason}. This thread now uses ${next}.`
     await ctx.session.synthetic({
       sessionID: rootID,
       text: `<account-notice>${message} Mention this to the user in one sentence in your next reply. It needs no other action.</account-notice>`,
@@ -103,7 +124,7 @@ export function createAccounts(ctx: Context): Accounts {
     async set(sessionID, integrationID, credentialID) {
       const { name, active, accounts } = await integration(integrationID)
       if (credentialID === null) {
-        await write(sessionID, integrationID, () => undefined)
+        await write(sessionID, integrationID, () => ({ backups: [] }))
         return `This thread follows the default ${name} account, "${label(active)}".`
       }
       const account = accounts.find((item) => item.id === credentialID)
@@ -112,7 +133,7 @@ export function createAccounts(ctx: Context): Accounts {
         throw new Refused(
           `"${account.label}" signs in a different way from the default ${name} account, "${label(active)}", so a thread can't switch to it.`,
         )
-      await write(sessionID, integrationID, () => account.id)
+      await write(sessionID, integrationID, () => ({ account: account.id, backups: [] }))
       return `This thread uses the ${name} account "${account.label}". Other threads are unchanged.`
     },
 

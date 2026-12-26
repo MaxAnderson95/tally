@@ -7,56 +7,57 @@ struct Identity: View {
     var login: Integration?
     let label: String
     let caption: String
+    var use: AccountUse?
     var body: some View {
         HStack(spacing: 8) {
             Tile(subscription, login: login)
             VStack(alignment: .leading, spacing: 1) {
-                Name(label)
+                NameLine(name: Name(label, Theme.account, use == nil || use == .active ? Theme.ink : Theme.secondary), use: use)
                 Text(caption).face(Theme.small, Theme.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 }
 
-/// The limiting window as a figure, a meter and a time, with the lowest window below when it is another one.
-struct Glance: View {
-    let subscription: Subscription
-    let quota: Quota
-    let issue: Issue?
-    var meter: CGFloat = 106
+/// A name with its tag beside it, or below when the name needs the whole line.
+struct NameLine: View {
+    let name: Name
+    let use: AccountUse?
     var body: some View {
-        if let reading = quota.limiting {
-            let level = issue == nil ? reading.level : .old
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(reading.percent).face([.low, .risk].contains(level) ? Theme.quotaStrong : Theme.quota, level == .ok ? Theme.ink : Theme.color(for: level))
-                        .fixedSize().frame(minWidth: 48, alignment: .leading)
-                    Meter(reading, isOld: issue != nil).frame(width: meter)
-                }
-                Note("\(reading.window.label), \(issue?.inline ?? reading.time)", [.low, .risk].contains(level) ? Theme.color(for: level) : color(for: issue))
-                if let second = quota.second { Note("\(second.window.label) \(second.percent) left") }
+        if let use {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { name; UseTag(use: use) }
+                VStack(alignment: .leading, spacing: 2) { name; UseTag(use: use) }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(["\(reading.window.label) \(reading.spoken)", issue?.inline, quota.second.map { "\($0.window.label) \($0.percent) left" }].compactMap(\.self).joined(separator: ", "))
         } else {
-            NoFigures(subscription: subscription, issue: issue)
+            name
         }
     }
 }
 
-/// What a row says in place of its windows.
-private struct NoFigures: View {
+private extension String {
+    var sentence: String { prefix(1).uppercased() + dropFirst() }
+}
+
+/// Every limit of an account, or what a row says in their place.
+struct Limits: View {
     let subscription: Subscription
+    let quota: Quota
     let issue: Issue?
     var body: some View {
-        Text(issue?.rawValue ?? (subscription.isKey ? "Billed per token" : "No reading")).face(Theme.small, color(for: issue))
+        VStack(alignment: .leading, spacing: 4) {
+            if !quota.windows.isEmpty { WindowLines(readings: quota.windows, isOld: issue != nil) }
+            if let words = issue?.rawValue ?? (subscription.isKey ? "Billed per token" : quota.windows.isEmpty ? "No reading" : nil) {
+                Text(words).face(Theme.small, color(for: issue))
+            }
+        }
     }
 }
 
 private func color(for issue: Issue?) -> Color { issue?.needsAttention == true ? Theme.warning : Theme.secondary }
 
 extension WindowReading {
-    var spoken: String { left == nil ? "unknown, \(time)" : "\(percent) left, \(time)" }
+    var spoken: String { [left == nil ? "unknown" : "\(percent) left", time, resetTime].compactMap(\.self).joined(separator: ", ") }
 }
 
 /// Windows under each other: name, meter, figure and time in columns.
@@ -72,11 +73,17 @@ struct WindowLines: View {
                 let level = isOld ? .old : reading.level
                 let color = level == .ok ? Theme.ink : Theme.color(for: level)
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(reading.window.label).face(Theme.small).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                        Meter(reading, isOld: isOld).frame(width: meter)
+                        Meter(reading, isOld: isOld).frame(width: meter).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
                         Text(reading.percent).face([.low, .risk].contains(level) ? Theme.lineStrong : Theme.line, color).fixedSize().frame(width: 44, alignment: .trailing)
-                        Text(reading.time).face(Theme.small, [.low, .risk].contains(level) ? color : Theme.secondary).fixedSize().frame(width: 104, alignment: .trailing)
+                        VStack(alignment: .trailing, spacing: 0) {
+                            // The details give the exact reset below instead.
+                            if resetsAsOf == nil, let reset = reading.resetTime { Text(reset.sentence).face(Theme.small, Theme.secondary) }
+                            let isShort = reading.runsOut != nil || reading.left == 0
+                            Text(reading.time.sentence).face(isShort ? Theme.smallStrong : Theme.small, isShort ? color : Theme.secondary)
+                        }
+                        .fixedSize().frame(width: 104, alignment: .trailing)
                     }
                     .frame(minHeight: 18)
                     if let now = resetsAsOf, let reset = reading.window.resetsAt { Text("Resets \(localTime(reset, now: now, sayToday: true))").face(Theme.small, Theme.secondary) }
@@ -89,7 +96,7 @@ struct WindowLines: View {
     }
 }
 
-/// One account in a list. The whole row opens it; an urgent switch sits on top as its own button.
+/// One account in a list. The whole row opens it; the button for another account sits on top as its own.
 struct AccountRow: View {
     @Environment(\.isWide) private var isWide
     @Environment(\.contentWidth) private var contentWidth
@@ -99,9 +106,11 @@ struct AccountRow: View {
     var login: Integration?
     let label: String
     let caption: String
+    let use: AccountUse
     let quota: Quota
     var issue: Issue?
-    var offer: (candidate: Candidate, machine: Machine)?
+    /// Leaves room for the button that opens the chooser.
+    var another: AnotherButton?
     /// Changes when another account takes this place, which the row then shows.
     var occupant = ""
     var minHeight: CGFloat = 52
@@ -109,24 +118,12 @@ struct AccountRow: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 8) {
-                identity
-                if isWide { wide } else { compact }
-                if offer == nil || isWide {
-                    Image(systemName: Theme.Symbol.next).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.secondary).frame(width: 14)
-                } else {
-                    Color.clear.frame(width: 72, height: 1)
-                }
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: minHeight)
+            Group { if isWide { wide } else { compact } }
+                .padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: minHeight)
         }
         .buttonStyle(RowStyle())
-        .overlay(alignment: isWide ? .bottomLeading : .trailing) {
-            if let offer {
-                UseButton(login: offer.candidate.login, machine: offer.machine, kind: .offer)
-                    .frame(width: isWide ? nil : 72).frame(maxWidth: isWide ? 170 : nil).fixedSize(horizontal: isWide, vertical: true)
-                    .padding(.horizontal, 12).padding(.vertical, isWide ? 9 : 0)
-            }
+        .overlay(alignment: isWide ? .bottomLeading : .topTrailing) {
+            another.frame(width: Theme.anotherWidth).padding(.horizontal, 12).padding(.vertical, 10)
         }
         // Set at once in the replaced row, then let go, like the web app's entrance.
         .keyframeAnimator(initialValue: Entrance(), trigger: reduceMotion ? "" : occupant) { row, entrance in
@@ -147,32 +144,38 @@ struct AccountRow: View {
         }
     }
 
-    /// Figures and problems start where the quota column does. Only "Billed per token" sits at the end.
-    private var usesColumn: Bool { quota.limiting != nil || issue != nil }
-
     private var identity: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Identity(subscription: subscription, login: login, label: label, caption: caption).modifier(Rising())
-            if offer != nil, isWide { Color.clear.frame(height: Theme.controlHeight) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        Identity(subscription: subscription, login: login, label: label, caption: caption, use: use).modifier(Rising())
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var disclosure: some View {
+        Image(systemName: Theme.Symbol.next).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.secondary).frame(width: 14)
+    }
+
+    private var limits: some View { Limits(subscription: subscription, quota: quota, issue: issue).modifier(Revealing()) }
+
+    /// The account over its limits, which then have the whole width.
     private var compact: some View {
-        Glance(subscription: subscription, quota: quota, issue: issue, meter: offer == nil ? 106 : 60).modifier(Revealing())
-            .frame(width: usesColumn ? offer == nil ? 172 : 114 : nil, alignment: usesColumn ? .leading : .trailing)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                identity
+                if subscription.isKey { limits }
+                if another == nil { disclosure } else { Color.clear.frame(width: Theme.anotherWidth, height: Theme.controlHeight) }
+            }
+            if !subscription.isKey { limits }
+        }
     }
 
     private var wide: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if quota.overview.isEmpty {
-                NoFigures(subscription: subscription, issue: issue)
-            } else {
-                WindowLines(readings: quota.overview, isOld: issue != nil).modifier(Revealing())
-                if let issue { Text(issue.rawValue).face(Theme.small, color(for: issue)) }
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                identity
+                if another != nil { Color.clear.frame(height: Theme.controlHeight) }
             }
+            limits.frame(width: min(420, contentWidth * 0.62), alignment: .leading)
+            disclosure
         }
-        .frame(width: min(420, contentWidth * 0.62), alignment: .leading)
     }
 }
 
@@ -204,38 +207,36 @@ private struct Revealing: ViewModifier {
     }
 }
 
-/// Switches a machine to a login, after a question when that costs money per token. Without a title it names the login,
-/// on two lines where a row has little room.
+/// Opens the list of accounts a machine could use instead.
+struct AnotherButton: View {
+    @Environment(Navigator.self) private var navigator
+    let slot: Slot
+    let focused: FocusState<Navigator.Row?>.Binding
+    var body: some View {
+        Button("Use another account") { navigator.open(.chooser(slot.id), from: .another(slot.id)) }
+            .buttonStyle(.tally(slot.isUrgent ? .primary : .plain, fills: true)).accessibilityLabel("Use another account for \(slot.title)")
+            .focused(focused, equals: .another(slot.id))
+    }
+}
+
+/// Switches a machine to a login, after a question when that costs money per token.
 struct UseButton: View {
     @Environment(Session.self) private var session
     @Environment(Navigator.self) private var navigator
-    @Environment(\.isWide) private var isWide
     let login: Login
     let machine: Machine
     var kind = TallyButtonStyle.Kind.plain
-    var title: String?
+    let title: String
     var fills = false
     var body: some View {
-        Button {
+        Button(title) {
             if session.state?.subscription(login.subscriptionId)?.isKey == true {
                 navigator.dialog = .useKey(machine.id, login.id)
             } else {
                 Task { if await session.use(login, on: machine) { navigator.home() } }
             }
-        } label: {
-            if let title {
-                Text(title)
-            } else if isWide {
-                Text("Use \(login.label)").truncationMode(.tail)
-            } else {
-                VStack(spacing: 0) {
-                    Text("Use").face(Theme.small, Theme.accent)
-                    Text(login.label).face(Theme.smallStrong, Theme.accent).truncationMode(.tail)
-                }
-                .frame(height: 36)
-            }
         }
-        .buttonStyle(.tally(kind, fills: fills || kind == .offer)).disabled(session.isLocked || !machine.canUse(login) || login.active)
+        .buttonStyle(.tally(kind, fills: fills)).disabled(session.isLocked || !machine.canUse(login) || login.active)
         .help("Use \(login.label) on \(machine.name)").accessibilityLabel("Use \(login.label) on \(machine.name)")
     }
 }

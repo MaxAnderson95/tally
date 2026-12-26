@@ -12,6 +12,7 @@ struct DialogView: View {
             switch dialog {
             case .useKey(let machine, let login): useKey(machine, login)
             case .spendReset(let subscription, let credit): spendReset(subscription, credit)
+            case .profile(let id): if let machine = session.state?.machine(id) { ProfileForm(machine) }
             case .unlink(let machine): unlink(machine)
             case .revoke(let client, let name): revoke(client, name)
             case .link: LinkForm(kind: .machine)
@@ -107,6 +108,52 @@ private struct DialogButtons<Action: View>: View {
             action
         }
         .padding(.top, 2)
+    }
+}
+
+/// The name and icon a machine has in every client.
+private struct ProfileForm: View {
+    @Environment(Session.self) private var session
+    @Environment(Navigator.self) private var navigator
+    let machine: Machine
+    @State private var name: String
+    @State private var icon: MachineIcon
+
+    init(_ machine: Machine) {
+        self.machine = machine
+        _name = State(initialValue: machine.name == machine.defaultName ? "" : machine.name)
+        _icon = State(initialValue: machine.icon)
+    }
+
+    var body: some View {
+        DialogText(title: "Name and icon", text: machine.name)
+        VStack(alignment: .leading, spacing: 6) {
+            Labeled("Name") { Entry("Name", prompt: machine.defaultName, text: $name) }
+            Note("Leave it empty to use \(machine.defaultName).")
+        }
+        Labeled("Icon") {
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(MachineIcon.choices, id: \.icon) { choice in
+                    Button { icon = choice.icon } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: Theme.Symbol.machine(choice.icon)).font(.system(size: 20, weight: .medium)).frame(height: 24).accessibilityHidden(true)
+                            Text(choice.name)
+                        }
+                    }
+                    .buttonStyle(ChoiceStyle(isSelected: icon == choice.icon)).accessibilityAddTraits(icon == choice.icon ? .isSelected : [])
+                }
+            }
+            .accessibilityElement(children: .contain).accessibilityLabel("Icon")
+        }
+        DialogButtons {
+            Button("Save") {
+                Task {
+                    if await session.perform("Machine saved", { try await session.tally.setProfile(name: name, icon: icon, of: machine.id) }) { navigator.dialog = nil }
+                }
+            }
+            .buttonStyle(.tally(.primary)).keyboardShortcut(.defaultAction).disabled(session.isLocked || machine.isOffline)
+        }
     }
 }
 

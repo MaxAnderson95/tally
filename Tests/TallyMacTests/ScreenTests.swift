@@ -7,6 +7,9 @@ import Testing
 
 private let laptop = "machine_laptop", devbox = "machine_devbox"
 
+/// As long as the server allows.
+private let longName = "Maximilian’s 16-inch MacBook Pro on the desk in the north office"
+
 private extension TallyState {
     func id(_ name: String, _ provider: Integration) -> Subscription.ID { subscriptions.first { $0.name == name && $0.provider == provider }!.id }
 }
@@ -31,22 +34,32 @@ struct Shots {
     }
 
     @Test func menuBar() async throws {
-        try await shoot("menubar-pins") { demo in
-            demo.edit("subscriptions", where: { $0["name"] as? String == "Grok" }) { $0["reading"] = ["observedAt": NSNull(), "nextAttemptAt": NSNull(), "stale": true, "error": NSNull()] }
-        } _: { stage, dark in
+        try await shoot("menubar") { stage, dark in
             let state = try #require(stage.session.state)
-            let pins: [(String, Subscription.ID)] = [
-                ("Healthy", state.id("Side project", .anthropic)), ("Forecast", state.id("Personal", .anthropic)), ("Low", state.id("Work", .anthropic)),
-                ("Out", state.id("Go", .openCodeGo)), ("Stale", state.id("Grok", .xAI)), ("Failed", state.id("Old key", .openCodeGo)), ("API key", state.id("Company API", .anthropic)),
+            let five = [state.id("Personal", .anthropic), state.id("Work", .anthropic), state.id("Personal", .openAI), state.id("Go", .openCodeGo), state.id("Grok", .xAI)]
+            /// The state with these pins, one of them perhaps without a reading.
+            func pinned(_ ids: [Subscription.ID], without missing: [Subscription.ID] = []) throws -> TallyState {
+                var demo = try Demo()
+                demo.set("pins", ids)
+                demo.edit("subscriptions", where: { missing.contains($0["id"] as! String) }) {
+                    $0["reading"] = ["observedAt": NSNull(), "nextAttemptAt": NSNull(), "stale": true, "error": NSNull()]
+                    $0["usage"] = NSNull()
+                }
+                return try demo.state()
+            }
+            let rows: [(String, TallyState?)] = try [
+                ("No pins", pinned([])), ("1 pin", pinned([five[0]])), ("2 pins", pinned(Array(five.prefix(2)))), ("3 pins", pinned(Array(five.prefix(3)))), ("4 pins", pinned(Array(five.prefix(4)))),
+                ("5 pins", pinned(five)), ("Connecting", nil), ("Loading", pinned(Array(five.prefix(3)), without: five)),
+                ("One missing", pinned(Array(five.prefix(3)), without: [five[1]])), ("Connection lost", pinned(Array(five.prefix(3))).stale),
+                ("Failed, API key", pinned([five[0], state.id("Old key", .openCodeGo), state.id("Company API", .anthropic)])),
             ]
-            let view = HStack(spacing: 14) {
-                VStack { Drawing(svg: Theme.menuGlyph, size: 18).frame(width: 26, height: 24); Text("Tally").font(.caption2) }
-                ForEach(pins, id: \.0) { name, id in
-                    VStack { PinView(subscription: state.subscription(id)!, artwork: state.artwork(of: id)!, now: state.generatedAt); Text(name).font(.caption2) }
+            let view = Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                ForEach(rows, id: \.0) { name, state in
+                    GridRow { Text(name).font(.caption2); MenuBarLabel(state: state, now: stage.session.now).border(.primary.opacity(0.15)) }
                 }
             }
-            .padding(12).background(dark ? Color(white: 0.16) : Color(white: 0.93))
-            await stage.show(view, size: CGSize(width: 620, height: 70), dark: dark)
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading).background(dark ? Color(white: 0.16) : Color(white: 0.93))
+            await stage.show(view, size: CGSize(width: 440, height: 360), dark: dark)
         }
     }
 
@@ -86,6 +99,29 @@ struct Shots {
                 }
             }
         } _: { stage, dark in await stage.showPopover(dark: dark) }
+        // What Max uses on both machines: Claude and OpenCode Go with three limits, ChatGPT and Grok with one.
+        for (name, height) in [("", Theme.popover.height), ("-in-full", 1420)] {
+            try await shoot("popover-home-four-providers\(name)") { demo in
+                demo.edit("subscriptions", where: { $0["provider"] as? String == "openai" }) { subscription in
+                    var usage = subscription["usage"] as! Demo.Object
+                    usage["windows"] = (usage["windows"] as! [Demo.Object]).filter { $0["label"] as? String == "Weekly" }
+                    subscription["usage"] = usage
+                }
+                demo.edit("subscriptions", where: { $0["name"] as? String == "Go" }) { subscription in
+                    var usage = subscription["usage"] as! Demo.Object
+                    usage["windows"] = (usage["windows"] as! [Demo.Object]).map { $0.merging(["remainingPercent": 100]) { $1 } }
+                    subscription["usage"] = usage
+                }
+                let machines = (demo.json["state"] as! Demo.Object)["machines"] as! [Demo.Object]
+                func login(_ integration: String) -> Demo.Object { machines.flatMap { $0["logins"] as! [Demo.Object] }.first { $0["integration"] as? String == integration }! }
+                let go = login("opencode-go"), grok = login("xai")
+                demo.edit("machines") { machine in
+                    machine["logins"] = (machine["logins"] as! [Demo.Object]).filter { !["opencode-go", "opencode", "xai"].contains($0["integration"] as? String) } + [go, grok]
+                }
+            } _: { stage, dark in await stage.showPopover(size: CGSize(width: 416, height: height), dark: dark) }
+        }
+        // Taller than the real popover, to show the accounts that no machine uses.
+        try await shoot("popover-home-all-accounts") { stage, dark in await stage.showPopover(size: CGSize(width: 416, height: 1420), dark: dark) }
         try await shoot("popover-connecting") { stage, dark in
             (stage.tally.state, stage.tally.client, stage.tally.connection) = (nil, nil, .connecting)
             await stage.showPopover(dark: dark)
@@ -105,13 +141,14 @@ struct Shots {
         }
         try await shoot("popover-long-names") { demo in
             demo.edit("machines") { machine in
-                machine["name"] = "Maximilian’s 16-inch MacBook Pro in the office"
+                machine["name"] = longName
                 machine["logins"] = (machine["logins"] as! [Demo.Object]).map { login in
                     var login = login
                     login["label"] = "maximilian.anderson+\(login["label"]!)@engineering.example.com"
                     return login
                 }
             }
+            demo.edit("subscriptions") { $0["name"] = "maximilian.anderson+\($0["name"]!)@engineering.example.com" }
         } _: { stage, dark in await stage.showPopover(dark: dark) }
     }
 
@@ -203,6 +240,20 @@ struct Shots {
                 .environment(\.contentWidth, 624).environment(stage.session).environment(stage.settings).symbolRenderingMode(.monochrome).background(Theme.page)
             await stage.show(pane, size: CGSize(width: 672, height: 860), dark: dark)
         }
+        try await shoot("settings-machines-long-names") { demo in
+            demo.edit("machines") { ($0["name"], $0["icon"]) = (longName, "cloud") }
+            demo.json["clients"] = ["clients": [["id": "client_devbox", "name": "Devbox", "access": "full", "createdAt": "2026-12-25T12:00:00Z", "machineId": devbox]]]
+        } _: { stage, dark in
+            stage.settings.pane = .machines
+            await stage.showSettings(size: CGSize(width: 680, height: 900), dark: dark)
+        }
+        try await shoot("settings-account-long-machine-names") { demo in
+            demo.edit("machines") { $0["name"] = longName }
+        } _: { stage, dark in
+            stage.settings.pane = .accounts
+            stage.settings.open(.account(stage.session.state!.id("Work", .anthropic)))
+            await stage.showSettings(size: small, dark: dark)
+        }
         try await shoot("settings-machines-offline") { demo in
             demo.edit("machines", where: { $0["id"] as? String == devbox }) { machine in
                 machine["connection"] = "offline"
@@ -227,6 +278,10 @@ struct Shots {
         let dialogs: [(String, Navigator.Dialog)] = [
             ("link", .link), ("connect", .connect), ("unlink", .unlink(devbox)), ("revoke", .revoke("client_phone", name: "Max’s iPhone")),
         ]
+        try await shoot("dialog-name-and-icon") { stage, dark in await stage.showDialog(.profile(laptop), dark: dark) }
+        for (name, dialog) in [("name-and-icon", Navigator.Dialog.profile(laptop)), ("unlink", .unlink(devbox)), ("use-key", .useKey(laptop, "cred_api_laptop"))] {
+            try await shoot("dialog-\(name)-long-names", { $0.edit("machines") { $0["name"] = longName } }) { stage, dark in await stage.showDialog(dialog, dark: dark) }
+        }
         for (name, dialog) in dialogs {
             try await shoot("dialog-\(name)") { stage, dark in await stage.showDialog(dialog, dark: dark) }
         }

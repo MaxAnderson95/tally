@@ -421,7 +421,7 @@ func (f *Fleet) Link(ctx context.Context, req api.LinkRequest) error {
 		return &api.Fault{Code: "invalid_request", Message: "Enter the other server's address, such as https://tally.example.com."}
 	}
 	var paired api.PairResponse
-	pair := api.PairRequest{Code: req.Code, Name: f.cfg.Machine.Name, MachineID: f.cfg.Machine.ID}
+	pair := api.PairRequest{Code: req.Code, Name: f.Name(), MachineID: f.cfg.Machine.ID}
 	if err := call(ctx, http.MethodPost, base.String()+"/api/v2/pair", "", pair, &paired); err != nil {
 		return err
 	}

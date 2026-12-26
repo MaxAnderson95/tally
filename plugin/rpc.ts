@@ -4,6 +4,9 @@ import type { Rpc } from "@opencode/plugin/rpc"
 /** Session metadata key holding a thread's pins: `{ [integrationID]: credentialID }`, on the root session. */
 export const METADATA_KEY = "sessionAccount"
 
+/** Where a thread goes when its pinned account is used up, best first: `{ [integrationID]: credentialID[] }`. */
+export const BACKUPS_KEY = "tallyBackupAccounts"
+
 export type CredentialConnection = Extract<ConnectionInfo, { type: "credential" }>
 
 export interface SetInput {
@@ -99,10 +102,17 @@ export function canReplace(
   return MIXED_LOGINS.has(integrationID) && account.method !== "external"
 }
 
+const entries = (metadata: Readonly<Record<string, unknown>> | undefined, key: string): [string, unknown][] =>
+  Object.entries(metadata?.[key] ?? {})
+
 export function readPins(metadata: Readonly<Record<string, unknown>> | undefined): Record<string, string> {
-  const value = metadata?.[METADATA_KEY]
-  if (!value || typeof value !== "object") return {}
   return Object.fromEntries(
-    Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+    entries(metadata, METADATA_KEY).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+  )
+}
+
+export function readBackups(metadata: Readonly<Record<string, unknown>> | undefined): Record<string, string[]> {
+  return Object.fromEntries(
+    entries(metadata, BACKUPS_KEY).filter((entry): entry is [string, string[]] => Array.isArray(entry[1])),
   )
 }

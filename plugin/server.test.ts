@@ -1,10 +1,13 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import plugin from "./server.ts"
 
+const stops: (() => unknown)[] = []
+
 type Hook = (evt: Record<string, unknown>) => Promise<void>
 
 const original = process.env.TALLY_TOKEN
 afterEach(() => {
+  for (const stop of stops.splice(0)) stop()
   if (original === undefined) delete process.env.TALLY_TOKEN
   else process.env.TALLY_TOKEN = original
 })
@@ -19,7 +22,7 @@ async function harness(integrationID: string) {
   }
   const connections = ["work", "home"].map((id) => ({ type: "credential", id, label: id, method: "key" }))
   const notices: unknown[] = []
-  await plugin.setup({
+  const stop = await plugin.setup({
     session: {
       get: async ({ sessionID }: { sessionID: string }) => sessions[sessionID],
       update: async ({ sessionID, metadata }: { sessionID: string; metadata: object }) => {
@@ -39,6 +42,7 @@ async function harness(integrationID: string) {
     rpc: { register: async () => {} },
     tool: { transform: async () => {} },
   } as never)
+  stops.push(stop as () => unknown)
   return { hooks, sessions, connections, notices }
 }
 

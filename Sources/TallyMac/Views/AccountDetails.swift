@@ -56,14 +56,14 @@ struct AccountDetails: View {
                 let facts = [source == connection ? nil : connection, login.label == subscription.name ? nil : login.label,
                              machine.isOffline ? "Offline" : login.needsSignIn ? "Sign in to OpenCode" : nil].compactMap(\.self)
                 HStack(spacing: 10) {
-                    Image(systemName: Theme.Symbol.machine(machine)).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).frame(width: 20).accessibilityHidden(true)
+                    Image(systemName: Theme.Symbol.machine(machine.icon)).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).frame(width: 20).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Name(machine.name, Theme.strong)
                         if !facts.isEmpty { Note(facts.joined(separator: ", ")) }
                     }
                     Spacer(minLength: 8)
                     if login.active {
-                        Label("Active", systemImage: Theme.Symbol.check).face(Theme.strong).accessibilityLabel("Active on \(machine.name)")
+                        Label("In use", systemImage: Theme.Symbol.check).face(Theme.strong).accessibilityLabel("In use on \(machine.name)")
                     } else {
                         UseButton(login: login, machine: machine, title: "Use on \(machine.name)")
                     }

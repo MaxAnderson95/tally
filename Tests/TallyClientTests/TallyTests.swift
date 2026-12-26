@@ -167,6 +167,21 @@ struct CommandTests {
         #expect(proxy?.status == 502)
     }
 
+    @Test func namesAMachineAndReadsItsPinnedThreads() async throws {
+        let harness = try Harness { _, exchange in exchange.respond(200, state(at: 5)) }
+        defer { harness.cleanUp() }
+        let tally = harness.tally()
+        try await tally.setProfile(name: "Büro", icon: .cloud, of: "machine_1")
+        #expect(harness.server.requests[0].path == "machines/machine_1/profile")
+        #expect(harness.server.requests[0].body == ["name": "Büro", "icon": "cloud"])
+
+        harness.server.answer { _, exchange in
+            exchange.respond(200, #"{"pins":[{"sessionId":"ses_1","loginId":"cred_1","integration":"anthropic","title":"","archived":true}]}"#)
+        }
+        #expect(try await tally.threadPins(on: "machine_1") == [ThreadPin(loginId: "cred_1", archived: true)])
+        #expect(harness.server.requests[1].path == "machines/machine_1/thread-pins")
+    }
+
     @Test func anOlderAnswerDoesNotReplaceANewerState() async throws {
         let harness = try Harness { _, exchange in exchange.respond(200, state(at: 5)) }
         defer { harness.cleanUp() }

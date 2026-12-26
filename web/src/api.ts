@@ -11,9 +11,14 @@ export type State = {
 
 export type Fault = { code: string; message: string }
 
+export type MachineIcon = 'laptop' | 'desktop' | 'mini' | 'workstation' | 'server' | 'cloud'
+
 export type Machine = {
   id: string
   name: string
+  /** What the machine is called when nobody chose a name. */
+  defaultName: string
+  icon: MachineIcon
   /** Empty, like the version, before the first contact. */
   os: string
   version: string
@@ -34,6 +39,17 @@ export type Login = {
   label: string
   active: boolean
   needsSignIn: boolean
+}
+
+export type ThreadPin = {
+  sessionId: string
+  t3ThreadId: string | null
+  title: string
+  integration: string
+  loginId: string
+  backupLoginIds: string[]
+  activeAt: string
+  archived: boolean
 }
 
 export type FailoverSettings = { enabled: boolean; thresholdPercent: number; loginIds: string[] }
@@ -167,6 +183,9 @@ export const api = {
   signOut: () => request<void>('DELETE', '/session'),
   activate: (machineId: string, loginId: string) =>
     request<State>('POST', `/machines/${segment(machineId)}/active`, { loginId }),
+  threadPins: (machineId: string) => request<{ pins: ThreadPin[] }>('GET', `/machines/${segment(machineId)}/thread-pins`),
+  setMachineProfile: (machineId: string, profile: { name: string; icon: MachineIcon }) =>
+    request<State>('PUT', `/machines/${segment(machineId)}/profile`, profile),
   setFailover: (machineId: string, integration: string, settings: FailoverSettings) =>
     request<State>('PUT', `/machines/${segment(machineId)}/failover/${segment(integration)}`, settings),
   activity: (machineId: string) => request<Activity>('GET', `/machines/${segment(machineId)}/activity`),

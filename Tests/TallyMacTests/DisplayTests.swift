@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 @testable import TallyClient
 @testable import TallyMac
@@ -26,7 +27,7 @@ private func login(_ id: String, _ integration: Integration = .anthropic, active
 }
 
 private func machine(_ logins: Login..., connection: Machine.Connection = .local) -> Machine {
-    Machine(id: "mac", name: "Mac", os: "darwin", version: "2.0.0", connection: connection, lastSeenAt: nil, problem: nil, openCode: .init(readAt: nil, error: nil),
+    Machine(id: "mac", name: "Mac", defaultName: "Mac", icon: .laptop, os: "darwin", version: "2.0.0", connection: connection, lastSeenAt: nil, problem: nil, openCode: .init(readAt: nil, error: nil),
             logins: logins, failover: [])
 }
 
@@ -39,21 +40,15 @@ struct QuotaTests {
         return Quota(subscription, now: now)
     }
 
-    @Test func earliestShortfallLeadsAndTheLowestStaysVisible() {
-        let shortfall = quota(window(12), window(35, out: 10), window(72, out: 5))
-        #expect(shortfall.summary.map(\.left) == [72, 12])
-        #expect(shortfall.summary.map(\.percent) == ["72%", "12%"])
-        #expect(shortfall.urgent)
-        #expect(quota(window(3, out: 5), window(40)).summary.map(\.left) == [3])
-        #expect(quota(window(82), window(54)).limiting?.percent == "54%")
-    }
-
-    @Test func anExhaustedLimitLeadsAndTheLastOneBackLeadsTheOthers() {
-        let exhausted = quota(window(0), window(68, out: 60))
-        #expect(exhausted.limiting?.percent == "0%")
-        #expect(exhausted.limiting?.time == "back in 2h 10m")
-        #expect(exhausted.second == nil)
-        #expect(quota(window(0), window(0, resets: 4200)).limiting?.time == "back in 2d 22h")
+    @Test func everyLimitIsReadInTheServersOrder() {
+        let all = quota(window(72, out: 5), window(0), window(12), window(55, overview: false))
+        #expect(all.windows.map(\.percent) == ["72%", "0%", "12%", "55%"])
+        #expect(all.windows.map(\.level) == [.risk, .low, .ok, .ok])
+        #expect(all.windows.map(\.time) == ["out in 5m", "back in 2h 10m", "resets in 2h 10m", "resets in 2h 10m"])
+        // Only a limit that runs out first has two times to tell.
+        #expect(all.windows.map(\.resetTime) == ["resets in 2h 10m", nil, nil, nil])
+        #expect(all.windows[0].spoken == "72% left, out in 5m, resets in 2h 10m")
+        #expect(all.urgent)
     }
 
     @Test func passedLimitsCannotLookFresh() {
@@ -95,14 +90,14 @@ struct QuotaTests {
         Slot(machine, .anthropic, in: TallyState(machines: [machine], subscriptions: subscriptions), now: start)
     }
 
-    @Test func offersASwitchOnlyWhenItClearlyHelps() {
+    @Test func pressesForASwitchOnlyWhenItClearlyHelps() {
         let logins = (login("now", active: true), login("other"))
         let low = subscription("now", window(8))
-        #expect(slot(machine(logins.0, logins.1), low, subscription("other", window(60))).urgentSwitch?.id == "other")
-        #expect(slot(machine(logins.0, logins.1), subscription("now", window(11)), subscription("other", window(60))).urgentSwitch == nil)
-        #expect(slot(machine(logins.0, logins.1), low, subscription("other", window(9))).urgentSwitch == nil)
-        #expect(slot(machine(logins.0, logins.1), low, subscription("other", kind: .apiKey)).urgentSwitch == nil)
-        #expect(slot(machine(logins.0, logins.1), subscription("now", window(8), stale: true), subscription("other", window(60))).urgentSwitch == nil)
+        #expect(slot(machine(logins.0, logins.1), low, subscription("other", window(60))).isUrgent)
+        #expect(!slot(machine(logins.0, logins.1), subscription("now", window(11)), subscription("other", window(60))).isUrgent)
+        #expect(!slot(machine(logins.0, logins.1), low, subscription("other", window(9))).isUrgent)
+        #expect(!slot(machine(logins.0, logins.1), low, subscription("other", kind: .apiKey)).isUrgent)
+        #expect(!slot(machine(logins.0, logins.1), subscription("now", window(8), stale: true), subscription("other", window(60))).isUrgent)
         #expect(slot(machine(logins.0, logins.1, connection: .offline), low, subscription("other", window(60))).best == nil)
     }
 }
@@ -133,6 +128,43 @@ struct PinTests {
         #expect(texts(subscription("x")) == ["?"])
         #expect(texts(subscription("x", kind: .apiKey)) == ["API"])
     }
+
+    @MainActor private func width(_ pins: String..., accounts: [Subscription]) -> CGFloat {
+        NSHostingView(rootView: MenuBarLabel(state: TallyState(machines: [], subscriptions: accounts, pins: pins), now: start)).fittingSize.width
+    }
+
+    @MainActor @Test func oneMenuBarItemGrowsWithEveryPinnedAccount() {
+        let accounts = ["a", "b", "c"].map { subscription($0, window(62)) }
+        let marks = width(accounts: accounts), one = width("a", accounts: accounts), two = width("a", "b", accounts: accounts), three = width("a", "b", "c", accounts: accounts)
+        #expect(marks == 26)
+        #expect(one > marks && two > one)
+        #expect(abs((three - two) - (two - one)) < 0.5)
+        // Four need to fit between a MacBook's notch and the items beside the clock, even when they are widest.
+        for (hours, week) in [(window(58, out: 20, seconds: 18000), window(23, out: 20, seconds: 604800)), (window(100, seconds: 18000), window(100, seconds: 604800))] {
+            #expect(width("1", "2", "3", "4", accounts: (1...4).map { subscription("\($0)", hours, week) }) <= 183)
+        }
+        // An account that is gone takes no room.
+        #expect(width("a", "gone", accounts: accounts) == one)
+    }
+
+    @MainActor @Test func theTallyMarksStandInUntilAnAccountHasSomethingToShow() {
+        func shown(_ accounts: Subscription..., pins: [String]) -> [String] { TallyState(machines: [], subscriptions: accounts, pins: pins).menuBarPins.map(\.id) }
+        let loaded = subscription("loaded", window(62)), loading = subscription("loading"), old = subscription("old", window(62), stale: true)
+        #expect(shown(loaded, pins: []) == [])
+        #expect(shown(loading, pins: ["loading"]) == [])
+        // One value is enough, and the pins keep their order.
+        #expect(shown(loaded, loading, pins: ["loading", "loaded"]) == ["loading", "loaded"])
+        #expect(shown(old, pins: ["old"]) == ["old"])
+        #expect(shown(subscription("key", kind: .apiKey), pins: ["key"]) == ["key"])
+        #expect(TallyState(machines: [], subscriptions: [loading], pins: ["loading"]).menuBarDescription(now: start) == "Tally")
+        #expect(width("loading", accounts: [loading]) == 26)
+    }
+
+    @Test func theLastValuesStayWhenTheConnectionIsLost() throws {
+        let lost = try Demo().state().stale
+        #expect(!lost.menuBarPins.isEmpty)
+        for pin in lost.menuBarPins where !pin.isKey { #expect(PinFigures(pin, now: lost.generatedAt).lines.allSatisfy { $0.level == .old && !$0.warns }) }
+    }
 }
 
 struct WordTests {
@@ -151,6 +183,19 @@ struct WordTests {
         #expect(state(.openCode, .openCode).artwork(of: "go") == .openCode)
         #expect(state(.openCode, .openCodeGo).artwork(of: "go") == .openCodeGo)
         #expect(state().artwork(of: "go") == .openCodeGo)
+    }
+
+    @Test func everyMachineIconHasASymbol() {
+        for icon in MachineIcon.choices.map(\.icon) { #expect(NSImage(systemSymbolName: Theme.Symbol.machine(icon), accessibilityDescription: nil) != nil) }
+        #expect(Set(MachineIcon.choices.map { Theme.Symbol.machine($0.icon) }).count == 6)
+        #expect(Theme.Symbol.machine(.init(rawValue: "hologram")) == Theme.Symbol.machine(.server))
+    }
+
+    @Test func aTagSaysWhatUsesAnAccount() {
+        #expect(AccountUse(isActive: true, pinnedThreads: 2).text == "In use")
+        #expect(AccountUse(isActive: false, pinnedThreads: 2).text == "2 pinned threads")
+        #expect(AccountUse(isActive: false, pinnedThreads: 1).text == "1 pinned thread")
+        #expect(AccountUse(isActive: false, pinnedThreads: 0).text == "Not in use")
     }
 
     @Test func aPlanIsNotRepeated() {
@@ -180,7 +225,7 @@ struct WordTests {
         let lines = state.pinDescription(work, now: state.generatedAt).split(separator: "\n")
         #expect(lines.first == "Work, Claude")
         #expect(lines[1].hasPrefix("5-hour: 3% left, out in "))
-        #expect(lines.last == "Active on Devbox")
+        #expect(lines.last == "In use on Devbox")
     }
 
     @Test func aServerOutsideTheAppIsOnlyAProblemWithoutAnswers() throws {

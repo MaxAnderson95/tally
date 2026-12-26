@@ -119,6 +119,8 @@ func fill(db *testkit.Database, laptop bool) {
 	if laptop {
 		db.Add("cred_side"+suffix, "anthropic", "Side project", false, oauth("side"))
 		db.Add("cred_go"+suffix, "opencode-go", "Go", true, key("go-demo"))
+		db.Thread("ses_pinned_1", "", "Release notes", `{"sessionAccount":{"anthropic":"cred_side_laptop"}}`)
+		db.Thread("ses_pinned_2", "", "Fix the login page", `{"sessionAccount":{"anthropic":"cred_side_laptop"}}`)
 	} else {
 		db.Add("cred_go_old"+suffix, "opencode-go", "Old key", true, key("go-expired"))
 		db.Add("cred_xai"+suffix, "xai", "Grok", true, oauth("h."+base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"demo"}`))+".s"))

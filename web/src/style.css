@@ -20,6 +20,7 @@
   --track: light-dark(#e1e7f1, #2f3c54);
   --fill: light-dark(#087668, #6be1c7);
   --risk: light-dark(#935407, #ffca69);
+  --in-use: light-dark(#087668, #6be1c7);
   --blue: light-dark(#365dcc, #8fb4ff);
   --shadow:
     inset 0 1px light-dark(transparent, #ffffff0c), 0 1px 2px #0d1e4110,

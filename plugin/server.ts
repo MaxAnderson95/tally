@@ -1,10 +1,10 @@
 /**
- * Tally's OpenCode plugin: pins threads to accounts, reports usage from provider responses to the Tally server, and
- * gives the model Tally's tools.
+ * Tally's OpenCode plugin: pins threads to accounts, reports usage from provider responses to the Tally server, keeps
+ * every saved login's token fresh, and gives the model Tally's tools.
  *
  * OpenCode resolves credentials per provider with no session input, so a pinned thread's requests are rewritten on
- * their way out (swap.ts). accounts.ts owns the pins, usage.ts what responses say, and tools.ts the tools; this file is
- * wiring.
+ * their way out (swap.ts). accounts.ts owns the pins, usage.ts what responses say, refresh.ts the tokens, and tools.ts the
+ * tools; this file is wiring.
  */
 import { Plugin } from "@opencode/plugin"
 import { createAccounts, Refused } from "./accounts.ts"
@@ -16,6 +16,7 @@ import {
   type CredentialConnection,
   type SetInput,
 } from "./rpc.ts"
+import { keepFresh } from "./refresh.ts"
 import { carries, swapCredential, type Target } from "./swap.ts"
 import { createTally, TallyError, type ObservedWindow } from "./tally.ts"
 import { activate, addTools } from "./tools.ts"
@@ -199,6 +200,8 @@ const setup: Setup = async (ctx) => {
   })
 
   await ctx.tool.transform((tools) => addTools(tools, tally, accounts))
+
+  return keepFresh(ctx)
 }
 
 export default Plugin.define({ id: "tally", setup })

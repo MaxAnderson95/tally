@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Accounts } from "./accounts.ts"
-import { duration, statusText, usageLine } from "./display.ts"
+import { duration, pinsText, statusText, usageLine } from "./display.ts"
 import { fixture, NOW } from "./fixture.ts"
 import { createTally } from "./tally.ts"
 import { addTools, callApi } from "./tools.ts"
@@ -14,6 +14,13 @@ const cleanups: (() => unknown)[] = []
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup()
 })
+
+const threadPins = [
+  { sessionId: "ses_1", title: "One", loginId: "mac_work", backupLoginIds: ["mac_home"] },
+  { sessionId: "ses_2", title: "Two", loginId: "mac_home", backupLoginIds: [] },
+  { sessionId: "ses_3", title: "Three", loginId: "gone", backupLoginIds: [] },
+  { sessionId: "ses_4", title: "Four", loginId: "mac_work", backupLoginIds: [], archived: true },
+].map((pin) => ({ t3ThreadId: pin.sessionId === "ses_1" ? "mcp:launch:1" : null, archived: false, ...pin, integration: "anthropic", activeAt: new Date(NOW).toISOString() }))
 
 /** A Tally server that knows the fixture state and records every request. */
 function stub() {
@@ -27,6 +34,10 @@ function stub() {
         return Response.json({ error: { code: "unauthorized", message: "The token is wrong." } }, { status: 401 })
       const text = await request.text()
       calls.push({ method: request.method, path: pathname, ...(text ? { body: JSON.parse(text) } : {}) })
+      if (pathname.endsWith("/thread-pins"))
+        return Response.json({ pins: pathname.includes("machine_mac") ? threadPins : [] })
+      if (pathname.includes("/threads/nobody/") || pathname.includes("machine_mac/threads/ses_box/"))
+        return Response.json({ error: { code: "thread_not_found", message: "There is no such thread on this machine." } }, { status: 404 })
       if (pathname.endsWith("/observations")) return new Response(null, { status: 204 })
       if (pathname.endsWith("/openapi.yaml"))
         return new Response("openapi: 3.0.3", { headers: { "content-type": "application/yaml" } })
@@ -143,7 +154,6 @@ describe("tools", () => {
 
   function tools(tally = stub().tally) {
     const added = new Map<string, Added>()
-    const pins: (string | null)[] = []
     const accounts = {
       list: async () => [
         {
@@ -156,44 +166,86 @@ describe("tools", () => {
           pinned: "mac_home",
         },
       ],
-      set: async (_session: string, _integration: string, id: string | null) => {
-        pins.push(id)
-        return `set ${id}`
-      },
     } as unknown as Accounts
     addTools({ add: (tool: Added) => added.set(tool.name, tool) } as never, tally, accounts)
-    return {
-      pins,
-      run: async (name: string, input: unknown = {}) => (await added.get(name)!.execute(input, { sessionID: "root" })).content,
-    }
+    return async (name: string, input: unknown = {}) =>
+      (await added.get(name)!.execute(input, { sessionID: "ses_own" })).content
   }
 
-  test("status lists each account once, with its machines and this thread's pin", async () => {
-    const text = await tools().run("tally_status")
+  test("usage lists each account once, with its machines and this thread's pin", async () => {
+    const text = await tools()("tally_usage")
     expect(text.match(/work@example.com/g)).toHaveLength(1)
     expect(text).toContain('on devbox as "Work", mac as "Work" (active)')
     expect(text).toContain('This thread: pinned to "Personal" for anthropic')
-    expect(await tools(offline()).run("tally_status")).toBe("Usage is not available. Tally is not running at http://127.0.0.1:1.")
+    expect(await tools(offline())("tally_usage")).toBe("Usage is not available. Tally is not running at http://127.0.0.1:1.")
   })
 
-  test("switches a machine by its own login, and defaults to this machine", async () => {
+  test("changes a machine's default by its own login, this machine's unless told otherwise", async () => {
     const { tally, calls } = stub()
-    const { run, pins } = tools(tally)
-    await run("tally_switch_account", { scope: "machine", account: "personal" })
+    const run = tools(tally)
+    await run("tally_set_default_account", { account: "personal" })
     expect(calls.at(-1)).toEqual({ method: "POST", path: "/api/v2/machines/machine_mac/active", body: { loginId: "mac_home" } })
-    await run("tally_switch_account", { scope: "machine", account: "work@example.com", machine: "Devbox" })
+    await run("tally_set_default_account", { account: "work@example.com", machine: "Devbox" })
     expect(calls.at(-1)).toMatchObject({ path: "/api/v2/machines/machine_box/active", body: { loginId: "box_work" } })
-    expect(await run("tally_switch_account", { scope: "machine", account: "Nobody" })).toStartWith("Not switched. No account matches")
-    expect(await run("tally_switch_account", { scope: "machine", account: "Work", machine: "attic" })).toContain("No machine is called")
-    expect(pins).toEqual([])
+    expect(await run("tally_set_default_account", { account: "Nobody" })).toStartWith("Not switched. No account matches")
+    expect(await run("tally_set_default_account", { account: "Work", machine: "attic" })).toContain("No machine is called")
   })
 
-  test("switches only this thread, and works without Tally", async () => {
-    const { run, pins } = tools(offline())
-    expect(await run("tally_switch_account", { scope: "thread", account: "work" })).toBe("set mac_work")
-    await run("tally_switch_account", { scope: "thread", account: "default" })
-    expect(pins).toEqual(["mac_work", null])
-    expect(await run("tally_switch_account", { scope: "thread", account: "Nobody" })).toContain("- Personal (this thread)")
+  test("finds a machine by its chosen or default name, and asks when two share one", async () => {
+    const { tally, calls } = stub()
+    await tools(tally)("tally_set_default_account", { account: "Work", machine: "guhost01" })
+    expect(calls.at(-1)).toMatchObject({ path: "/api/v2/machines/machine_box/active" })
+    const state = fixture()
+    for (const machine of state.machines) machine.name = "Desk"
+    const run = tools({ ...tally, state: async () => state })
+    expect(await run("tally_list_pins", { machine: "desk" })).toBe(
+      'Pins are not available. Several machines are called "desk". Machines: Desk (machine_box), Desk (machine_mac).',
+    )
+  })
+
+  test("says when a new pin has nowhere to go", async () => {
+    expect(await tools()("tally_pin_threads", { threads: ["ses_box"], account: "Work" })).toEndWith(
+      "from its next model request. It has no backups to move to when that account is used up.",
+    )
+  })
+
+  test("lists pins on every machine, and only one account's when asked", async () => {
+    const run = tools()
+    const all = await run("tally_list_pins")
+    expect(all).toMatch(/^mac:\n- ses_1 \(T3 thread mcp:launch:1\) "One": anthropic "Work"; 42% left, .*; backups "Personal"; last active /)
+    expect(all).toContain('- ses_3 "Three": anthropic "removed account gone"; NEEDS ATTENTION: account removed; usage unknown; no backups')
+    expect(all).toEndWith("devbox:\n- none")
+    const some = await run("tally_list_pins", { account: "personal", machine: "mac" })
+    expect(some.match(/ses_\w+/g)).toEqual(["ses_2"])
+    expect(all).not.toContain("ses_4")
+    expect(await run("tally_list_pins", { account: "Work", archived: true })).toContain('- ses_4 "Four": anthropic "Work"; archived; 42% left')
+  })
+
+  test("pins several threads at once, each with the login of the machine that has it", async () => {
+    const { tally, calls } = stub()
+    const text = await tools(tally)("tally_pin_threads", { threads: ["mcp:launch:1", "ses_box", "nobody"], account: "Work", backups: ["Personal"] })
+    expect(text.split("\n")).toEqual([
+      '- mcp:launch:1: uses the anthropic account "Work", then "Personal" on mac, from its next model request.',
+      '- ses_box: uses the anthropic account "Work", then "Personal" on devbox, from its next model request.',
+      "- nobody: not changed. No machine has this thread.",
+    ])
+    expect(calls.filter(({ method }) => method === "PUT").slice(0, 3)).toEqual([
+      { method: "PUT", path: "/api/v2/machines/machine_mac/threads/mcp%3Alaunch%3A1/pins/anthropic", body: { loginId: "mac_work", backupLoginIds: ["mac_home"] } },
+      { method: "PUT", path: "/api/v2/machines/machine_mac/threads/ses_box/pins/anthropic", body: { loginId: "mac_work", backupLoginIds: ["mac_home"] } },
+      { method: "PUT", path: "/api/v2/machines/machine_box/threads/ses_box/pins/anthropic", body: { loginId: "box_work", backupLoginIds: ["box_home"] } },
+    ])
+  })
+
+  test("pins and unpins the calling thread by default, and sends nothing for an unknown account", async () => {
+    const { tally, calls } = stub()
+    const run = tools(tally)
+    await run("tally_pin_threads", { account: "Key" })
+    expect(calls.at(-1)).toMatchObject({ path: "/api/v2/machines/machine_mac/threads/ses_own/pins/anthropic", body: { loginId: "mac_key" } })
+    expect(await run("tally_unpin_threads")).toBe("- ses_own: follows the active accounts on mac.")
+    expect(calls.at(-1)).toEqual({ method: "DELETE", path: "/api/v2/machines/machine_mac/threads/ses_own/pins/anthropic" })
+    const sent = calls.length
+    expect(await run("tally_pin_threads", { account: "Work", backups: ["Nobody"] })).toContain('not changed. mac: No account matches "Nobody"')
+    expect(calls.slice(sent).map(({ method }) => method)).toEqual(["GET"])
   })
 
   test("the API tool never sends pairing, client or unconfirmed reset calls", async () => {
@@ -239,6 +291,17 @@ describe("display", () => {
     expect(usageLine(fixture(), "anthropic", "mac_home", NOW)).toBe("Personal · 100% left, resets in 5h")
     expect(usageLine(fixture(), "anthropic", "mac_key", NOW)).toBe("Key · API key")
     expect(usageLine(fixture(), "openai", undefined, NOW)).toBeUndefined()
+  })
+
+  test("pins flag accounts that are low or signed out, counting a model's limit when passing it costs money", () => {
+    const state = fixture()
+    const mac = state.machines[1]
+    const pin = { ...threadPins[0], loginId: "mac_work" }
+    expect(pinsText(state, mac, [pin], NOW)).not.toContain("NEEDS ATTENTION")
+    state.subscriptions[0].usage!.extraUsage = { enabled: true, used: null, limit: null }
+    expect(pinsText(state, mac, [pin], NOW)).toContain("NEEDS ATTENTION: low; 3% left for Opus, resets in 2d 2h; extra usage is on")
+    mac.logins[0].needsSignIn = true
+    expect(pinsText(state, mac, [pin], NOW)).toContain("NEEDS ATTENTION: needs sign-in")
   })
 
   test("follows a login whose subscription was merged into another", () => {

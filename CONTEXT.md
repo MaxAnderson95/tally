@@ -4,7 +4,7 @@ Tally shows what is left of the AI subscriptions Max uses in OpenCode on every m
 
 ## Language
 
-**Machine**: A computer running OpenCode and a Tally server. The active Login and Failover rules belong to a Machine.
+**Machine**: A computer running OpenCode and a Tally server. The active Login, the Failover rules, and the name and icon it has in every client belong to a Machine.
 
 **Subscription**: One provider account, whichever Machines are signed in to it. Quota windows belong to a Subscription. An API key is a Subscription without quota windows. Screens call it an account.
 
@@ -14,6 +14,8 @@ _Avoid_: credential, connection
 **Active Login**: The Login that OpenCode uses by default for a provider on one Machine.
 
 **Thread pin**: A choice of Login for one OpenCode thread, which overrides the Active Login. Distinct from **Pin**.
+
+**Backup**: A Login that a pinned thread moves to when its Subscription is nearly used up. A Thread pin can name several, best first.
 
 **Pin**: A Subscription shown in the Mac menu bar with its remaining percentages. It controls nothing else.
 

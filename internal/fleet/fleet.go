@@ -37,6 +37,7 @@ type Config struct {
 	StateDir string
 	Database string // OpenCode's credential database
 	Service  string // OpenCode's service.json
+	T3       string // T3 Code's directory, to accept its thread IDs
 	HTTP     *http.Client
 	Access   *access.Store
 	Log      *slog.Logger
@@ -58,9 +59,14 @@ type Fleet struct {
 	Machine http.Handler
 
 	switching sync.Mutex // held while the active login changes
+	pinning   sync.Mutex // held while a thread's pin changes
+
+	// unmoved is when OpenCode last refused to move a session. Only step uses it.
+	unmoved map[string]time.Time
 
 	mu       sync.Mutex // guards everything below
 	shared   shared
+	profile  api.MachineProfile   // what a person chose; empty fields follow the machine
 	failover map[string]*failover // by integration
 	warmups  map[string]*warmup   // by subscription ID
 	resets   []*reset             // oldest first
@@ -128,9 +134,10 @@ func New(ctx context.Context, cfg Config) (*Fleet, error) {
 		seen:     map[string]*remote{},
 		peers:    map[string]*peer{},
 		dialing:  map[string]context.CancelFunc{},
+		unmoved:  map[string]time.Time{},
 	}
 	for name, value := range map[string]any{"shared": &f.shared, "failover": &f.failover, "warmups": &f.warmups,
-		"resets": &f.resets, "links": &f.links, "machines": &f.seen} {
+		"profile": &f.profile, "resets": &f.resets, "links": &f.links, "machines": &f.seen} {
 		// A damaged file stops the server: guessing could spend a reset twice.
 		if err := store.Read(f.file(name), value); err != nil {
 			return nil, err
@@ -194,6 +201,7 @@ func (f *Fleet) changed() {
 func (f *Fleet) step(ctx context.Context) {
 	f.assignColors()
 	f.runFailover(ctx)
+	f.movePinnedThreads(ctx)
 	f.runWarmups(ctx)
 	f.broadcast()
 	state := f.Snapshot()
@@ -231,6 +239,8 @@ func (f *Fleet) local() api.State {
 	now := f.cfg.Now()
 	m.Connection, m.LastSeenAt = api.ConnectionLocal, &now
 	m.Failover = f.failoverState(m.Logins)
+	complete(m)
+	f.dress(m)
 	for i := range state.Subscriptions {
 		s := &state.Subscriptions[i]
 		if w := f.warmups[s.ID]; w != nil {
@@ -262,6 +272,7 @@ func (f *Fleet) Snapshot() api.State {
 	all := state.Subscriptions
 	for _, r := range reports {
 		m := r.Machine
+		complete(&m)
 		m.Connection, m.LastSeenAt, m.Problem = api.ConnectionOffline, r.LastSeenAt, r.Problem
 		if f.peers[m.ID] != nil {
 			m.Connection, m.LastSeenAt, m.Problem = api.ConnectionOnline, &now, nil

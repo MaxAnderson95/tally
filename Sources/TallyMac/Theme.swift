@@ -52,7 +52,8 @@ enum Theme {
         /// In thousandths of the size.
         var tracking: CGFloat = 0
         var design = Font.Design.default
-        var font: Font { .system(size: size, weight: weight, design: design) }
+        var width = Font.Width.standard
+        var font: Font { .system(size: size, weight: weight, design: design).width(width) }
     }
 
     static let pageTitle = Face(size: 24, weight: .bold, tracking: -25)
@@ -70,14 +71,20 @@ enum Theme {
     static let total = Face(size: 30, weight: .bold, tracking: -40)
     static let subtotal = Face(size: 18, weight: .semibold, tracking: -30)
     static let code = Face(size: 22, weight: .semibold, design: .monospaced)
-    static let pin = Face(size: 11, weight: .semibold)
-    static let pinStrong = Face(size: 11, weight: .heavy)
+    static let pin = Face(size: 11, weight: .semibold, width: .condensed)
+    static let pinStrong = Face(size: 11, weight: .heavy, width: .condensed)
+    /// The percent sign after a pin's figure.
+    static let pinSign = Face(size: 8, weight: .semibold, width: .condensed)
+    static let pinSignStrong = Face(size: 8, weight: .heavy, width: .condensed)
 
     // MARK: Sizes
 
     static let panelRadius: CGFloat = 17
     static let controlRadius: CGFloat = 9
+    static let tagRadius: CGFloat = 6
     static let controlHeight: CGFloat = 30
+    /// The button that opens the chooser, which rows keep free for it.
+    static let anotherWidth: CGFloat = 164
     static let popover = CGSize(width: 416, height: 620)
     static let toolbarHeight: CGFloat = 52
     static let footerHeight: CGFloat = 44
@@ -87,7 +94,7 @@ enum Theme {
     static let popoverMargin: CGFloat = 12
     static let settingsMargin: CGFloat = 24
     static let sheetWidth: CGFloat = 420
-    /// The panel width from which rows show every overview window instead of the limiting one.
+    /// The panel width from which rows put the limits beside the account instead of below it.
     static let wideRow: CGFloat = 560
     static let wideActivity: CGFloat = 580
 
@@ -125,6 +132,7 @@ enum Theme {
         static let up = "chevron.up"
         static let close = "xmark"
         static let check = "checkmark"
+        static let pin = "pin.fill"
         static let plus = "plus"
         static let alert = "exclamationmark.triangle"
         static let clock = "clock"
@@ -135,7 +143,16 @@ enum Theme {
         static let accounts = "person.crop.rectangle.stack"
         static let activity = "chart.bar"
         static let machines = "laptopcomputer.and.iphone"
-        static func machine(_ machine: Machine) -> String { machine.os == "darwin" ? "laptopcomputer" : "server.rack" }
+        static func machine(_ icon: MachineIcon) -> String {
+            switch icon {
+            case .laptop: "laptopcomputer"
+            case .desktop: "desktopcomputer"
+            case .mini: "macmini"
+            case .workstation: "macstudio"
+            case .cloud: "cloud"
+            default: "server.rack"
+            }
+        }
     }
 
     // MARK: Drawings

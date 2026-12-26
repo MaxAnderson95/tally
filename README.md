@@ -31,7 +31,7 @@ Then:
 ## What it does
 
 - **Limits:** each account's 5-hour, weekly and model limits, with the reset time. If you are using one too fast, Tally shows when it runs out.
-- **Switching:** change a machine's account from any linked machine, your phone or the command line. OpenCode uses it from the next request. Threads pinned to an account keep it.
+- **Switching:** change a machine's account from any linked machine, your phone or the command line. OpenCode uses it from the next request. Threads pinned to an account keep it until that account is nearly used up.
 - **Failover:** when the account in use has 2% left, switch to the next one on a list you choose. It is off until you turn it on, and an API key is used only if you list it.
 - **Warm-ups:** send one short prompt after a 5-hour window resets, so the next window starts early. Off by default. It uses a little allowance, and your provider may not permit it.
 - **Banked resets:** see ChatGPT's reset credits and spend one after confirming it.

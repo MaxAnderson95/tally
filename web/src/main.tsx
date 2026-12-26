@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { createPortal } from "react-dom";
 import { api, ApiError, type Client, type State } from "./api";
 import { followState, type Connection } from "./stream";
+import icon from "./icons/favicon.svg";
 import { Icon, Session, usable, type Undo } from "./ui";
 import "./style.css";
 import { old } from "./quota";
@@ -36,7 +37,7 @@ function Theme() {
         } catch {}
       }}
     >
-      <Icon name={themes[index]} />
+      <Icon name={themes[index] === "system" ? "desktop" : themes[index]} />
     </button>
   );
 }
@@ -152,7 +153,7 @@ function App() {
   }
   const logo = (
     <div className="brand">
-      <img src="/favicon.svg" alt="" width="32" height="32" />
+      <img src={icon} alt="" width="32" height="32" />
       Tally
     </div>
   );

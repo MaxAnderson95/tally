@@ -66,6 +66,11 @@ func readsEveryDateGoWrites(text: String, fraction: Double) throws {
     #expect(abs(dates[0].timeIntervalSince1970 - 1_798_192_800 - fraction) < 0.001)
 }
 
+@Test func anIconFromANewerServerIsKept() throws {
+    let state: TallyState = try decode(fixture("state").replacingOccurrences(of: #""icon": "server""#, with: #""icon": "hologram""#))
+    #expect(state.machines.map(\.icon) == [.laptop, .init(rawValue: "hologram")])
+}
+
 @Test func sendsAnyStartTimeAsNull() throws {
     let data = try JSONEncoder().encode(WarmupSettings(enabled: true, model: "m", startTime: nil))
     #expect(String(decoding: data, as: UTF8.self).contains(#""startTime":null"#))

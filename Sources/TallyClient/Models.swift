@@ -61,9 +61,24 @@ public struct Integration: RawRepresentable, Codable, Hashable, Sendable {
     public static let xAI = Self(rawValue: "xai")
 }
 
+/// What kind of computer a machine is shown as.
+public struct MachineIcon: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public static let laptop = Self(rawValue: "laptop")
+    public static let desktop = Self(rawValue: "desktop")
+    public static let mini = Self(rawValue: "mini")
+    public static let workstation = Self(rawValue: "workstation")
+    public static let server = Self(rawValue: "server")
+    public static let cloud = Self(rawValue: "cloud")
+}
+
 public struct Machine: Decodable, Identifiable, Equatable, Sendable {
     public let id: String
+    /// The name a person chose, or the default one. Not unique.
     public let name: String
+    public let defaultName: String
+    public let icon: MachineIcon
     /// Empty, like the version, before the first contact.
     public let os: String
     public let version: String
@@ -99,6 +114,13 @@ public struct Login: Decodable, Identifiable, Equatable, Sendable {
     public let label: String
     public let active: Bool
     public let needsSignIn: Bool
+}
+
+/// A thread that uses one login whichever is active, on its machine.
+public struct ThreadPin: Decodable, Equatable, Sendable {
+    /// The login may no longer exist.
+    public let loginId: Login.ID
+    public let archived: Bool
 }
 
 public struct FailoverSettings: Codable, Equatable, Sendable {

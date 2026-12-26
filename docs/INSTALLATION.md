@@ -25,7 +25,7 @@ This is a new program under the same name, and Sparkle offers it as an update. I
 - **Pins, colors and warm-ups** have to be set again.
 - **The web password, passkeys and API token** are gone. Each browser, phone or script pairs once with a code from Settings > Machines or `tally pair`.
 - **The API** moved from `/api/v1` on port 7483 to `/api/v2` on port 7484. Point your tunnel at the new port.
-- **The companion plugin** is replaced by [Tally's OpenCode plugin](../plugin/README.md). Remove the old one from `opencode.jsonc`, and `session-account` too.
+- **The companion plugin** is replaced by [Tally's OpenCode plugin](../plugin/README.md). Remove the old one from `opencode.jsonc`, and `session-account`, `token-refresh` and `active-provider-account` too.
 
 It does not read the old record of banked resets. If a reset was still waiting for an answer in the old app, check your limits before using another. The old data stays in `~/Library/Application Support/Tally`; delete it when you no longer want it.
 
