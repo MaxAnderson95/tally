@@ -31,12 +31,12 @@ export const subscriptionOf = (state: State, login: Login): Subscription | undef
   state.subscriptions.find(({ id, merged }) => id === login.subscriptionId || merged.some((other) => other.id === login.subscriptionId))
 
 /**
- * What is left of the account-wide window closest to its limit, such as "42% left, resets in 2h 10m". With extra usage
- * on, passing a single model's limit costs money, so those windows count too.
+ * What is left of the account-wide window closest to its limit, such as "42% left, resets in 2h 10m". On an account that
+ * bills beyond its plan, passing a single model's limit costs money, so those windows count too.
  */
 export function tightest(subscription: Subscription | undefined, now: number): string | undefined {
   if (subscription?.kind === "api_key") return "API key"
-  const paid = subscription?.usage?.extraUsage?.enabled
+  const paid = subscription && billsBeyondPlan(subscription)
   let least: Window | undefined
   for (const window of subscription?.usage?.windows ?? []) {
     if ((window.scope !== "account" && !paid) || window.resetPassed || window.remainingPercent === null) continue

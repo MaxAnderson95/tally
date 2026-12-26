@@ -23,6 +23,8 @@ async function harness(integrationID: string) {
   const connections = ["work", "home"].map((id) => ({ type: "credential", id, label: id, method: "key" }))
   const notices: unknown[] = []
   const resolved: string[] = []
+  const broken = new Set<string>()
+  const rpcs = new Map<string, Record<string, (input: object) => Promise<unknown>>>()
   const stop = await plugin.setup({
     session: {
       get: async ({ sessionID }: { sessionID: string }) => sessions[sessionID],
@@ -38,16 +40,17 @@ async function harness(integrationID: string) {
         active: async () => connections[0],
         resolve: async ({ id }: { id: string }) => {
           resolved.push(id)
+          if (broken.has(id)) throw new Error("refresh failed")
           return { type: "key", key: `key-${id}`, metadata: { accountID: `account-${id}` } }
         },
       },
     },
     provider: { get: async () => ({ data: { id: "acme-models", integrationID } }) },
-    rpc: { register: async () => {} },
+    rpc: { register: async ({ id }: { id: string }, methods: never) => void rpcs.set(id, methods) },
     tool: { transform: async () => {} },
   } as never)
   stops.push(stop as () => unknown)
-  return { hooks, sessions, connections, notices, resolved }
+  return { hooks, sessions, connections, notices, resolved, broken, rpcs }
 }
 
 test("requests refused together all retry on the default account, with one notice", async () => {
@@ -73,6 +76,31 @@ test("requests refused together all retry on the default account, with one notic
   // The default account running out is an ordinary failure.
   expect(await send("one")).toBe("key-work")
   expect(await refuse("one")).toEqual({ retry: false })
+})
+
+test("sends nothing for a pinned thread when its account can't be used, and still names that account", async () => {
+  const { hooks, sessions, connections, notices, broken, rpcs } = await harness("acme")
+  connections.push({ type: "credential", id: "spare", label: "spare", method: "key" })
+  const metadata = { sessionAccount: { acme: "home" }, tallyBackupAccounts: { acme: ["spare"] } }
+  sessions.root.metadata = metadata
+  const send = (key: string) => {
+    const headers = { "x-api-key": key }
+    const scope = { sessionID: "one", kind: "primary", model: { providerID: "acme-models" } }
+    return Promise.allSettled([
+      hooks.get("http.request")!({ ...scope, request: new Request("https://api.test", { headers }) }),
+      hooks.get("experimental.ws.handshake")!({ ...scope, url: "wss://api.test", headers }),
+    ]).then((results) => results.map((result) => result.status === "rejected" && String(result.reason)))
+  }
+  // The request carries no saved account's key, so it can't be rewritten.
+  for (const error of await send("key-from-elsewhere")) expect(error).toContain("so it was not sent")
+
+  broken.add("home").add("spare")
+  for (const error of await send("key-work")) expect(error).toContain("couldn't sign in")
+  // Other plugins ask which account the thread uses, and take the default without an answer.
+  const connection = await rpcs.get("session-account")!.connection!({ sessionID: "one", integrationID: "acme" })
+  expect(connection).toEqual(connections[1])
+  expect(sessions.root.metadata).toEqual(metadata)
+  expect(notices).toHaveLength(0)
 })
 
 test("matches the account header to the token after another OpenCode process switches the default", async () => {

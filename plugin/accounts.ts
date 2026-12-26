@@ -11,6 +11,12 @@ export interface Pinned {
   credential: Credential
 }
 
+/** A pinned account that can't be used now and has no backup to take over, with the reason written for the user. */
+export interface Unusable {
+  connection: CredentialConnection
+  problem: string
+}
+
 interface Pin {
   account?: string
   backups: string[]
@@ -26,18 +32,18 @@ export interface Accounts {
   /** Pins the thread without backups, or returns it to the default with `null`. Resolves to a sentence for the user. */
   set(sessionID: string, integrationID: string, credentialID: string | null): Promise<string>
   /**
-   * The usable account a session is pinned to, after moving the thread off one that can't be used. Rejects when neither
-   * it nor a backup can sign in, so the request fails instead of going to an account the thread wasn't given.
+   * The account a session is pinned to, after moving the thread to a backup if it can't be used. A request must not be
+   * sent for an unusable one: any other account is one the thread wasn't given.
    */
-  pinned(sessionID: string, integrationID: string): Promise<Pinned | undefined>
+  pinned(sessionID: string, integrationID: string): Promise<Pinned | Unusable | undefined>
   /** The default account, when it is a saved one. */
   active(integrationID: string): Promise<Pinned | undefined>
   /** The credentials of every saved account that can sign in. */
   saved(integrationID: string): Promise<Credential[]>
   /**
-   * Moves the thread to a backup that isn't used up and can sign in, or to the default account without one, unless it
-   * already left the pinned one, and tells the user why. False when it stays: the pinned account is also the default, or
-   * the thread has backups and only failed sign-ins are in the way, because an outage must not cost it all its accounts.
+   * Moves the thread to a backup that isn't used up and can sign in, or to the default account if it has no backups,
+   * unless it already left the pinned one, and tells the user why. False when it stays: the pinned account is also the
+   * default, or none of its backups can take over now. They may later, so the thread keeps them.
    */
   fallBack(sessionID: string, integrationID: string, pinned: { id: string; label?: string }, reason: string): Promise<boolean>
 }
@@ -47,7 +53,6 @@ let writes: Promise<unknown> = Promise.resolve()
 
 // A request waits for this, and without an answer the backups are taken in order.
 const USAGE_TIMEOUT_MS = 2_000
-const NO_SIGN_IN = "couldn't sign in"
 
 export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accounts {
   const root = async (sessionID: string) => {
@@ -101,7 +106,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
   const resolve = (connection: CredentialConnection) =>
     ctx.integration.connection.resolve(connection).catch(() => undefined)
 
-  /** The backups Tally doesn't show as used up, with those that can cost money last. */
+  /** The backups Tally doesn't show as used up. Those that can or might cost money count only when no other is left. */
   const withAllowance = async (integrationID: string, backups: CredentialConnection[]) => {
     const state = backups.length ? await tally.state(USAGE_TIMEOUT_MS).catch(() => undefined) : undefined
     const machine = state && thisMachine(state)
@@ -111,35 +116,36 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
       const login = machine.logins.find((login) => login.id === id)
       return login && subscriptionOf(state, login)
     }
-    const costs = (backup: CredentialConnection) => {
+    const usable = backups.filter((backup) => {
       const found = subscription(backup)
-      return !!found && (found.kind === "api_key" || billsBeyondPlan(found))
-    }
-    return backups
-      .filter((backup) => {
-        const found = subscription(backup)
-        return !found || !usedUp(found, threshold)
-      })
-      .sort((a, b) => Number(costs(a)) - Number(costs(b)))
+      return !found || !usedUp(found, threshold)
+    })
+    // API keys have no usage.
+    const free = usable.filter((backup) => {
+      const found = subscription(backup)
+      return !!found?.usage && !billsBeyondPlan(found) && found.usage.extraUsage?.enabled !== null
+    })
+    return free.length ? free : usable
   }
 
   const fallBack: Accounts["fallBack"] = async (sessionID, integrationID, pinned, reason) => {
     const { name, active, accounts } = await integration(integrationID)
     const isDefault = active?.type === "credential" && active.id === pinned.id
-    const saved = (readBackups((await root(sessionID)).metadata)[integrationID] ?? []).flatMap((id) =>
+    const listed = readBackups((await root(sessionID)).metadata)[integrationID] ?? []
+    const saved = listed.flatMap((id) =>
       accounts.filter((item) => item.id === id && id !== pinned.id && canReplace(integrationID, item, active)),
     )
-    const candidates = await withAllowance(integrationID, saved)
     let backup: CredentialConnection | undefined
-    for (const candidate of candidates) {
+    for (const candidate of await withAllowance(integrationID, saved)) {
       if (!(await resolve(candidate))) continue
       backup = candidate
       break
     }
-    const stays = !backup && (isDefault || candidates.length > 0 || (reason === NO_SIGN_IN && saved.length > 0))
+    const stays = !backup && (isDefault || saved.length > 0)
     // Subagents share the pin and can fail together; only the first one reports it.
     const { rootID, pin, changed } = await write(sessionID, integrationID, (current) => {
-      if (current.account !== pinned.id || stays) return current
+      // Someone may have changed the backups since they were read.
+      if (current.account !== pinned.id || stays || String(current.backups) !== String(listed)) return current
       // The account it leaves isn't kept, so accounts that all refuse can't pass a request around forever.
       const backups = backup ? current.backups.filter((id) => id !== backup.id && saved.some((item) => item.id === id)) : []
       return { account: backup?.id, backups }
@@ -165,14 +171,15 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
     const next = async (reason: string) => {
       if (await fallBack(sessionID, integrationID, connection ?? { id }, reason)) return pinned(sessionID, integrationID)
       if (active?.type === "credential" && active.id === id) return undefined
-      throw new Error(
-        `${describe(name, connection)} ${reason}, and no backup can take over now. This thread keeps its accounts. Try again later, or pin it to another account.`,
-      )
+      return {
+        connection: connection ?? ({ type: "credential", id, label: id, method: "key" } as const),
+        problem: `${describe(name, connection)} ${reason}, and no backup can take over now. This thread keeps its accounts. Try again later, or pin it to another account.`,
+      }
     }
     if (!connection) return next("was removed")
     if (!canReplace(integrationID, connection, active)) return next("signs in differently from the new default account")
     const credential = await resolve(connection)
-    return credential ? { connection, credential } : next(NO_SIGN_IN)
+    return credential ? { connection, credential } : next("couldn't sign in")
   }
 
   return {

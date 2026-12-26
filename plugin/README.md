@@ -57,7 +57,7 @@ A pin lasts until it is changed. Subagents use their parent thread's account, an
 Two things move a pinned thread:
 
 - **Before the account runs out:** the Tally server moves the thread to its first backup with usage left, and the account it left becomes the last backup. The threshold is the one set for failover, 2% remaining unless changed. A thread on an account with extra usage on moves to the default account when no backup is ready. See [Pinned threads](../docs/SERVER.md#pinned-threads).
-- **When a request fails** because the account was removed, can't sign in or is out of usage: the plugin moves the thread to its next backup, or to the default account without one, retries the request and adds a notice to the transcript. It skips backups that Tally shows as used up, takes one that can cost money (extra usage, credits or an API key) only when no other is left, and does not add the refused account to the list. When the pinned account and its backups can't sign in, the request fails and the thread keeps them all.
+- **When a request fails** because the account was removed, can't sign in or is out of usage: the plugin moves the thread to its next backup, or to the default account if it has none, retries the request and adds a notice to the transcript. It skips backups that Tally shows as used up, takes one that can cost money (extra usage, credits or an API key) only when every other one is used up, and does not add the refused account to the list. When no backup can take over, the request fails and the thread keeps its accounts.
 
 The thread does not go back by itself.
 

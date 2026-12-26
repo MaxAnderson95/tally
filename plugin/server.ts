@@ -92,6 +92,7 @@ const setup: Setup = async (ctx) => {
     const integrationID = provider.integrationID ?? scope.model.providerID
     const pinned = await accounts.pinned(scope.sessionID, integrationID)
     const active = await accounts.active(integrationID)
+    if (pinned && "problem" in pinned) throw new Error(pinned.problem)
     if (pinned) {
       const swap = (from?: Credential) => swapCredential(target, from, pinned.credential)
       // The default can change after OpenCode built the request, which then carries another saved account's token.
@@ -101,7 +102,10 @@ const setup: Setup = async (ctx) => {
         sent.set(key, { integrationID, pinned: pinned.connection, loginID: pinned.connection.id })
         return swapped
       }
-      await accounts.fallBack(scope.sessionID, integrationID, pinned.connection, "can't be used for this request")
+      if (active?.connection.id !== pinned.connection.id)
+        throw new Error(
+          `This thread's account, "${pinned.connection.label}", can't be used for this request, so it was not sent. Pin the thread to another account, or return it to the default.`,
+        )
     }
     const isDefault = !!active && carries(target, active.credential)
     if (REPORTS_USAGE.has(integrationID))
