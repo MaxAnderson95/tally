@@ -1,0 +1,214 @@
+.machine-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  gap: 20px;
+  align-items: start;
+}
+.machine-list article {
+  --inset: 18px;
+  overflow: clip;
+}
+.machine-head {
+  padding: 18px var(--inset) 8px;
+}
+.machine-head > .line + .line {
+  min-height: 44px;
+}
+.machine-head .quiet {
+  padding-inline: 0;
+  flex: none;
+}
+.connection,
+.rule-state span,
+.advice,
+.last-change b,
+.grip,
+.threshold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.connection {
+  font-weight: 650;
+  font-size: 0.88rem;
+  color: var(--fill);
+  flex: none;
+}
+.connection[data-offline="true"] {
+  color: var(--muted);
+}
+.rule summary {
+  padding: 12px var(--inset);
+  gap: 10px;
+  outline-offset: -3px;
+}
+.rule summary::before {
+  display: none;
+}
+.rule summary > svg {
+  color: var(--muted);
+}
+.rule[open] summary > svg {
+  transform: rotate(180deg);
+}
+.rule-login {
+  flex: 1;
+}
+.rule-login small {
+  display: block;
+}
+.rule-state {
+  text-align: end;
+  font-size: 0.9rem;
+  color: var(--muted);
+  font-weight: 500;
+  max-width: 42%;
+  text-wrap: pretty;
+}
+.rule-state[data-enabled="true"] {
+  color: var(--accent);
+  font-weight: 650;
+}
+.rule-state span {
+  justify-content: end;
+}
+.rule-state .draft,
+.rule[open] .saved:has(+ .draft) {
+  display: none;
+}
+.rule[open] .draft {
+  display: block;
+  color: var(--muted);
+}
+.editor button.primary:disabled {
+  background: var(--sheet);
+  color: var(--muted);
+  border-color: var(--edge);
+}
+.editor {
+  margin: 0;
+  padding: 10px var(--inset) 18px;
+  background: var(--raised);
+  gap: 12px;
+}
+@media (width >= 44em) {
+  .editor > select {
+    justify-self: start;
+    width: auto;
+  }
+  .editor > button.primary {
+    justify-self: end;
+  }
+}
+.editor h3 {
+  font-size: 1rem;
+  margin-bottom: 3px;
+}
+.editor > label + label {
+  border-block: 1px solid var(--edge);
+  padding-block: 12px;
+}
+.threshold input {
+  width: 84px;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.editor ol {
+  padding: 0;
+  list-style: none;
+  counter-reset: position;
+}
+.editor ol:empty {
+  display: none;
+}
+.editor li {
+  counter-increment: position;
+  border-bottom: 1px solid var(--edge);
+}
+.editor .grip {
+  padding-block: 7px;
+  min-height: 44px;
+  font-weight: 600;
+}
+.grip svg {
+  color: var(--muted);
+}
+.grip:before {
+  content: counter(position);
+  color: var(--muted);
+  font-size: 0.9rem;
+  min-width: 1em;
+  font-variant-numeric: tabular-nums;
+}
+.advice,
+.last-change {
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 0.9rem;
+}
+.advice {
+  align-items: flex-start;
+  gap: 9px;
+  background: color-mix(in srgb, currentColor 9%, var(--sheet));
+}
+.billing {
+  color: var(--risk);
+}
+.last-change {
+  display: grid;
+  gap: 5px;
+  background: var(--sheet);
+  border: 1px solid var(--edge);
+}
+.last-change b {
+  flex-wrap: wrap;
+}
+.last-change p {
+  font-size: inherit;
+}
+.clients h2 {
+  font-size: 1.08rem;
+}
+.clients .panel {
+  box-shadow: none;
+  background: transparent;
+  border-color: var(--stroke);
+}
+.clients .pad {
+  padding-block: 9px;
+}
+.clients .pad + .pad {
+  border-color: var(--stroke);
+}
+.clients button {
+  flex: none;
+}
+@media (width < 44em) {
+  .machine-list {
+    gap: 14px;
+  }
+  .machine-list article {
+    --inset: 13px;
+  }
+  .machine-head {
+    padding-top: 14px;
+  }
+  .rule summary {
+    gap: 7px;
+  }
+  .editor li .tools {
+    gap: 0;
+  }
+  .rule-state {
+    font-size: 0.85rem;
+    max-width: 38%;
+  }
+  .grip {
+    gap: 3px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rule summary > svg {
+    transition: transform 150ms var(--ease);
+  }
+}

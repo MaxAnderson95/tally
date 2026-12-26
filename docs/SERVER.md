@@ -1,0 +1,88 @@
+# The Tally server
+
+One `tally` binary is the server, the web app and the command line. Every machine that runs OpenCode runs its own server. Servers link to each other, and each one then answers for all of them.
+
+## Install on Linux
+
+Download `Tally-<tag>-linux-amd64.tar.gz` or `-linux-arm64.tar.gz` from a release, or build it with Go and Node 22.12 or newer:
+
+```sh
+npm --prefix web ci && npm --prefix web run build
+bash scripts/build-server.sh linux/amd64 build/tally
+```
+
+Put the binary where it will stay, then install the systemd user service:
+
+```sh
+install -Dm755 tally ~/.local/bin/tally
+tally service install
+tally status
+```
+
+`service install` writes `~/.config/systemd/user/tally.service` and starts it. Run it again after replacing the binary or to change a setting. It saves the `TALLY_*` variables of the shell it runs in, except `TALLY_TOKEN` and `TALLY_URL`. A user service stops at logout unless `loginctl enable-linger` is on; the command says so when it is off. `tally service uninstall` removes the service and keeps its data.
+
+## On a Mac
+
+The Mac app contains the server and runs it as a launchd agent, `tech.maxanderson.tally.server`. The server starts when the app is first opened and at every login, and keeps running after the app quits. Opening an updated app restarts it on the new version. It logs to `server.log` in the state directory.
+
+Tally appears under Login Items in System Settings, where it can be turned off. Before deleting the app, run `/Applications/Tally.app/Contents/MacOS/Tally --server off`, which stops the server and removes the agent but keeps its data. The command line is `/Applications/Tally.app/Contents/Helpers/tally`.
+
+## Settings
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TALLY_LISTEN` | `127.0.0.1:7484` | Address and port to serve on |
+| `TALLY_LOG_FILE` | standard error | A file to log to instead, in the state directory unless the path is absolute |
+| `TALLY_NAME` | the hostname | This machine's name in every client |
+| `TALLY_OPENCODE_DB` | OpenCode's own location | OpenCode's credential database |
+| `TALLY_OPENCODE_SERVICE` | `~/.local/state/opencode/service.json` | How to reach OpenCode when switching accounts |
+| `TALLY_STATE_DIR` | `~/.local/state/tally` | Readings, links, client tokens and the reset journal |
+| `TALLY_TOKEN` | created in the state directory | The owner's API token, at least 16 characters |
+| `TALLY_URL` | the local server | The server that commands talk to |
+
+Keep the state directory. `resets.json` in it is what stops a repeated request from spending a second banked reset.
+
+## Sign in from a browser or app
+
+Every API request needs a token or a session, including requests from the same machine. Run `tally pair` on the server's machine, open the server's address and enter the code. A code works once, for ten minutes. `tally pair --read-only` creates one that can look but not change anything. The web app lists paired clients and can remove them.
+
+## Link two machines
+
+On the machine that can be reached, run `tally pair`. On the other, run:
+
+```sh
+tally link https://devbox.example.com ABCD-2345
+```
+
+Only that direction needs to work: the connection carries updates and commands both ways. Tally does not set up a tunnel or VPN. Use HTTPS, or HTTP inside a private network, because commands travel over the link. A linked server's token opens only that link, not the rest of the API.
+
+`tally unlink devbox` on the machine that ran `tally link` removes it on both sides. If the other machine unlinks first, this one shows that its link was removed until you unlink here too.
+
+A linked machine that is offline keeps showing its last report. Commands for it fail with a message and are never sent later.
+
+## What a link shares
+
+- **Subscriptions** appear once, matched by the provider's own account identifiers. If one account still appears twice, such as an OpenCode Go key and an OpenCode Console sign-in, mark the two as the same account.
+- **Colors, pins and "same account" marks** are the same everywhere. The newest change wins.
+- **The active account, failover rules and recorded activity** belong to each machine.
+- **Credentials** never leave their machine.
+
+## Failover
+
+Failover is off until you turn it on for a provider on a machine and list the accounts it may use, in order. When any account-wide limit of the active account has 2% or less remaining, Tally switches to the first listed account with allowance left. The threshold can be changed. An API key is used only if it is listed; because keys bill per token, Tally leaves one it chose as soon as a listed subscription has allowance again. A thread pinned to an account keeps it.
+
+Tally reads usage about every two minutes. With the OpenCode plugin installed it also sees usage in each response, so it can switch sooner.
+
+## API
+
+`GET /api/v2/openapi.yaml` returns the contract, which is [api/openapi.yaml](../api/openapi.yaml) in this repository. `GET /api/v2/state` holds everything a client shows, and `GET /api/v2/events` streams it after every change. Machine-specific commands name their machine, and any server passes them on.
+
+```sh
+curl -H @<(printf 'Authorization: Bearer %s' "$(cat ~/.local/state/tally/token)") http://127.0.0.1:7484/api/v2/state
+```
+
+`/healthz` and `/readyz` need no token.
+
+## Develop
+
+`go run ./cmd/tally-demo` serves two linked machines with made-up accounts on ports 7494 and 7495. It contacts no provider and reads no real credentials.

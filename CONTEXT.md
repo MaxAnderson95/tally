@@ -1,24 +1,40 @@
 # Tally
 
-Tally tracks remaining AI subscription usage across the accounts Max uses in OpenCode.
+Tally shows what is left of the AI subscriptions Max uses in OpenCode on every machine, and changes which account each machine uses.
 
 ## Language
 
-**Account**: A supported provider subscription account stored in OpenCode. Tally includes active and inactive stored accounts and uses their OpenCode names. Environment-only credentials are outside this inventory.
+**Machine**: A computer running OpenCode and a Tally server. The active Login and Failover rules belong to a Machine.
 
-**OpenCode Go**: OpenCode's subscription service with 5-hour, weekly, and monthly quota windows. Go accounts are distinct even when they use the same service; sharing a key with Zen does not make Zen usage Go usage.
+**Subscription**: One provider account, whichever Machines are signed in to it. Quota windows belong to a Subscription. An API key is a Subscription without quota windows. Screens call it an account.
 
-**OpenCode Zen**: OpenCode's per-token service billed against a prepaid balance. Zen is outside Tally v1's scope, even when a Zen entry shares an API key with a Go entry.
+**Login**: A Subscription's stored credential on one Machine, with the name it has in OpenCode there. Environment-only credentials are not Logins.
+_Avoid_: credential, connection
+
+**Active Login**: The Login that OpenCode uses by default for a provider on one Machine.
+
+**Thread pin**: A choice of Login for one OpenCode thread, which overrides the Active Login. Distinct from **Pin**.
+
+**Pin**: A Subscription shown in the Mac menu bar with its remaining percentages. It controls nothing else.
+
+**Link**: A connection from one Tally server to another that lets either answer for both Machines.
+
+**Client**: An app, browser or server with its own token, made by pairing with a code.
+
+**Failover**: Changing a Machine's Active Login automatically when its Subscription is nearly used up.
+_Avoid_: load balancing
 
 **Quota window**: A provider-defined usage allowance over a period, with its own remaining percentage and reset time.
 
-**Shortest window**: The shortest-duration quota window applicable to an account.
-
-**Local activity**: Token usage and recorded or estimated costs from this Mac's OpenCode activity records. Local activity is distinct from provider-reported subscription quota consumption and is account-attributed only where the records establish that association.
+**Warm-up**: One short request sent after a 5-hour quota window resets, so that the next window starts early.
 
 **Banked reset**: An OpenAI reset credit that can be redeemed to restore eligible usage allowance. Availability and eligibility are distinct.
 
-**Pin**: A pinned Account's menu bar item: the provider logo in the Account's identity color with its remaining percentages. Pinning controls menu bar visibility only, not collection or inclusion.
+**Activity**: Token usage recorded by one Machine's OpenCode, with estimated costs. It is separate from provider-reported quota use and does not say which Subscription was used.
 
-**Identity color**: The color that distinguishes an Account from other Accounts of the same provider, assigned in order from a fixed six-color palette whose first color is monochrome. It never carries status meaning.
+**OpenCode Go**: OpenCode's subscription service with 5-hour, weekly and monthly quota windows.
+
+**OpenCode Zen**: OpenCode's per-token service billed against a prepaid balance. Tally shows its keys without a balance.
+
+**Identity color**: The color that distinguishes a Subscription from others of the same provider, from a fixed six-color palette whose first color is monochrome. It never carries status meaning.
 _Avoid_: status color, account color

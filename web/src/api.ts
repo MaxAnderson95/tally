@@ -1,134 +1,192 @@
-export type Fault = { code: string; message: string; retryAt: string | null; blockingOperationId: string | null }
-export type Group<T> = {
-  data: T | null; observedAt: string | null; lastAttemptAt: string | null
-  stale: boolean; refreshing: boolean; nextAttemptAt: string | null; error: Fault | null
+// The wire types of api/openapi.yaml.
+
+export type State = {
+  schemaVersion: number
+  generatedAt: string
+  machineId: string
+  machines: Machine[]
+  subscriptions: Subscription[]
+  pins: string[]
 }
-export type QuotaWindow = {
-  id: string; label: string; scope: string; scopeNote: string | null; modelId: string | null
-  cadence: string; durationSeconds: number | null; durationSource: string
-  usedPercent: number | null; remainingPercent: number | null; resetAt: string | null
-  resetState: 'scheduled' | 'passed' | 'not_started' | 'unknown'; stale: boolean
-  displayInOverview: boolean
-  pacing: { projectedUsedPercent: number; sparePercent: number; runOutAt: string | null; runOutReason: string | null } | null
-  pacingUnavailableReason: string | null
+
+export type Fault = { code: string; message: string }
+
+export type Machine = {
+  id: string
+  name: string
+  /** Empty, like the version, before the first contact. */
+  os: string
+  version: string
+  connection: 'local' | 'online' | 'offline'
+  lastSeenAt: string | null
+  problem: Fault | null
+  openCode: { readAt: string | null; error: Fault | null }
+  logins: Login[]
+  failover: Failover[]
 }
-export type Account = {
-  id: string; provider: string; service: string; name: string; pinned: boolean; pinOrder: number | null
-  identityColorIndex: number
-  active?: boolean | null
-  pin: { lines: { windowId: string; label: string; remainingPercent: number | null; stale: boolean }[]; warning: boolean }
-  groups: {
-    plan: Group<{ name: string }>; quotas: Group<{ windows: QuotaWindow[] }>
-    extraUsage: Group<ExtraUsage>; balances: Group<{ items: Balance[] }>; resetSummary: Group<ResetSummary>; resetDetails: Group<{ credits: Credit[]; summary: ResetSummary }>
-  }
-  command: { blockingOperationId: string | null; state: 'pending' | 'unknown' | null; acknowledgementRequired: boolean }
+
+export type Integration = 'anthropic' | 'openai' | 'opencode' | 'opencode-go' | 'xai'
+
+export type Login = {
+  id: string
+  subscriptionId: string
+  integration: Integration
+  label: string
+  active: boolean
+  needsSignIn: boolean
 }
-export type Money = {
-  amount: string; currency: string; provenance: 'provider' | 'reference_conversion'
-  source: { amount: string; unit: string; exponent: number | null }
+
+export type FailoverSettings = { enabled: boolean; thresholdPercent: number; loginIds: string[] }
+export type Failover = FailoverSettings & {
+  integration: string
+  nextLoginId: string | null
+  last: { at: string; fromLoginId: string; toLoginId: string; reason: string } | null
+  problem: Fault | null
 }
-export type Balance = { unit: string; quantity: string | null; money: Money | null; referenceValue: Money | null; unlimited: boolean | null }
-export type ResetSummary = { availableCount: number | null; applicableAvailableCount: number | null; source: 'usage' | 'credit_details' }
-export type Credit = {
-  id: string; type: string | null; status: string | null; available: boolean | null
-  title: string | null; description: string | null; grantedAt: string | null
-  expiry: { kind: 'at'; at: string } | { kind: 'none' | 'unknown'; at: null }
+
+export type Subscription = {
+  id: string
+  provider: Integration
+  kind: 'subscription' | 'api_key'
+  name: string
+  identified: boolean
+  plan: string | null
+  usage: Usage | null
+  reading: { observedAt: string | null; nextAttemptAt: string | null; stale: boolean; error: Fault | null }
+  color: number
+  merged: { id: string; name: string }[]
+  warmup: Warmup | null
+  lastReset: ResetOperation | null
 }
-export const balanceLabel = (balance: Balance) => balance.unlimited === true ? `Unlimited ${balance.unit}` : `${balance.quantity ?? 'Unknown'} ${balance.unit}${balance.referenceValue ? ` (${moneyLabel(balance.referenceValue)})` : ''}`
-export const resetCountLabel = (summary: ResetSummary | null) => summary?.availableCount == null ? 'Reset count unavailable' : `${summary.availableCount} reset credits`
-export type ExtraUsage = {
-  enabled: boolean | null; used: Money | null; limit: Money | null; remaining: Money | null
-  remainingPercent: number | null; periodLabel: string | null
-  presentation: 'off' | 'used_only' | 'bounded' | 'unavailable'
+
+export type Usage = {
+  windows: Window[]
+  extraUsage: { enabled: boolean | null; used: Money | null; limit: Money | null } | null
+  credits: { balance: string | null; unlimited: boolean } | null
+  resetsAvailable: number | null
 }
-export const moneyLabel = (money: Money | null) => money ? `${money.currency} ${money.amount}` : 'Unavailable'
-export const overviewWindows = (account: Account) => (account.groups.quotas.data?.windows.filter(window => window.displayInOverview) ?? []).sort((a, b) => (a.durationSeconds ?? Infinity) - (b.durationSeconds ?? Infinity) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-export type Status = {
-  apiMajor: 1; appBuild: string; serverTime: string; timezone: string; owner: 'ready' | 'shutting_down'
-  inventory: Group<{ count: number; namespaceId: string }>
-  recoveryStorage: { available: boolean; error: Fault | null }
+export type Money = { amount: string; currency: string }
+
+export type Window = {
+  id: string
+  label: string
+  scope: 'account' | 'model' | 'other'
+  overview: boolean
+  durationSeconds: number | null
+  usedPercent: number | null
+  remainingPercent: number | null
+  resetsAt: string | null
+  observedAt: string
+  resetPassed: boolean
+  runsOutAt: string | null
 }
-export type AccountsResponse = { status: Status; accounts: Account[] }
-export type Schedule = { state: 'started' | 'joined' | 'deferred' | 'blocked'; nextAttemptAt: string | null; reason: Fault | null }
-export type RefreshResponse = { accounts: { accountId: string; schedule: Schedule }[]; activity: Schedule }
-export type WarmupModel = { id: string; name: string }
-export type WarmupReading = {
-  enabled: boolean; model: string; startTime: string | null; nextAt: string | null; lastAttemptAt: string | null
-  message: string; needsAttention: boolean; unavailableReason: string | null
+
+export type WarmupSettings = { enabled: boolean; model: string; startTime: string | null }
+export type Warmup = WarmupSettings & {
+  machineId: string
+  nextAt: string | null
+  lastAttemptAt: string | null
+  message: string
+  needsAttention: boolean
 }
-export type Redemption = {
-  operationId: string; accountId: string; accountName: string
-  requestedCreditId: string | null; selectedCreditId: string | null
-  createdAt: string; updatedAt: string
+
+export type ResetCredit = { id: string; title: string; available: boolean; expiresAt: string | null }
+export type ResetOperation = {
+  id: string
+  machineId: string
+  subscriptionId: string
+  creditId: string | null
   state: 'pending' | 'confirmed' | 'nothing_to_reset' | 'no_credit' | 'failed' | 'unknown'
-  providerResult: { code: string; windowsReset: number | null } | null
-  error: Fault | null; acknowledgementRequired: boolean; acknowledgedAt: string | null; resultUrl: string
+  createdAt: string
+  updatedAt: string
+  acknowledged: boolean
+  error: Fault | null
 }
 
-export function scheduleLabel(schedule: Schedule): string {
-  const label = { started: 'Refresh requested', joined: 'Joined existing refresh', deferred: 'Deferred', blocked: 'Blocked' }[schedule.state]
-  return schedule.reason ? `${label}: ${schedule.reason.message}` : label
+export type Tokens = { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number }
+export type ActivityEntry = {
+  provider: string
+  model: string
+  requests: number
+  tokens: Tokens
+  estimatedCost: number
+  unpricedRequests: number
+}
+export type Activity = {
+  machineId: string
+  scannedAt: string
+  timezone: string
+  pricesAt: string | null
+  days: { date: string; entries: ActivityEntry[] }[]
 }
 
-export function groupIsStale(group: Group<unknown>, now = Date.now()): boolean {
-  return group.stale || group.observedAt === null || now - Date.parse(group.observedAt) >= 300_000
-}
+export type Access = 'read' | 'full'
+export type Client = { id: string; name: string; access: Access; createdAt: string | null; machineId: string | null }
 
-export function confirmedWeeklyLimit(account: Account, now = Date.now()): QuotaWindow | null {
-  const quotas = account.groups.quotas
-  if (groupIsStale(quotas, now) || quotas.error) return null
-  return quotas.data?.windows.find(window => window.scope === 'account' && window.cadence === 'weekly' &&
-    !window.stale && (window.usedPercent ?? 0) >= 100 && (window.resetAt === null || Date.parse(window.resetAt) > now)) ?? null
-}
-
-export function decodeAccounts(text: string): AccountsResponse {
-  const result: AccountsResponse = JSON.parse(text)
-  if (result.status.apiMajor !== 1) throw new Error('Update Tally: this API version is incompatible.')
-  return result
-}
-
-export const percentage = (value: number | null) => value === null ? '?' : `${Math.round(value)}%`
-
-export function resetLabel(window: QuotaWindow, now = Date.now()): string {
-  if (!window.resetAt) return ''
-  if (window.resetAt && Date.parse(window.resetAt) <= now) return 'Reset time passed; awaiting update'
-  return `Resets in ${countdown(Date.parse(window.resetAt), now)}`
-}
-
-export const limitLabel = (limit: number, now = Date.now()) => limit <= now ? 'Limit reached' : `Limit in ${countdown(limit, now)}`
-
-// The owner derives pacing and reset states against its own clock at snapshot time, so an exhausted quota's runOutAt equals serverTime. A client clock that lags it (the poll starts after the tick; a phone's clock runs behind the Mac) would show that run-out as a one-minute countdown instead of reached.
-export const displayNow = (status: Status, now = Date.now()) => Math.max(now, Date.parse(status.serverTime))
-
-export function countdown(deadline: number, now = Date.now()): string {
-  const minutes = Math.max(0, Math.ceil((deadline - now) / 60_000))
-  if (minutes >= 1440) return `${Math.floor(minutes / 1440)}d ${Math.floor(minutes / 60) % 24}h`
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
-}
-
-export function earlyLimitDate(window: QuotaWindow, stale: boolean, now = Date.now()): number | null {
-  if (stale || window.stale || window.usedPercent === null || window.usedPercent < 5 || !window.resetAt || Date.parse(window.resetAt) <= now) return null
-  return window.pacing?.runOutAt ? Date.parse(window.pacing.runOutAt) : null
-}
-
-export function clockLabel(date: number, timezone: string, now = Date.now()): string {
-  const zone = { timeZone: timezone }
-  const day = (value: number) => new Date(value).toLocaleDateString('en-CA', zone)
-  const time = new Date(date).toLocaleTimeString(undefined, { ...zone, hour: 'numeric', minute: '2-digit' })
-  if (day(date) === day(now)) return time
-  if (date - now < 6 * 86_400_000) return `${new Date(date).toLocaleDateString(undefined, { ...zone, weekday: 'short' })} ${time}`
-  return new Date(date).toLocaleString(undefined, { ...zone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-}
-
-export function quotaWarning(account: Account, disconnected: boolean, inventoryError: Fault | null, now = Date.now()): string {
-  const quota = account.groups.quotas
-  const reasons: string[] = []
-  if (disconnected) reasons.push('Cannot reach Tally. Displayed readings may be out of date.')
-  const error = quota.error ?? inventoryError
-  if (error) reasons.push(error.message)
-  if (groupIsStale(quota, now)) reasons.push(quota.observedAt ? `Showing an older reading from ${new Date(quota.observedAt).toLocaleString()}.` : 'No successful quota reading yet.')
-  for (const window of quota.data?.windows ?? []) {
-    if (window.resetAt && Date.parse(window.resetAt) <= now) reasons.push(`${window.label}: reset time passed; awaiting an updated reading.`)
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+  constructor(status: number, fault: Fault) {
+    super(fault.message)
+    this.status = status
+    this.code = fault.code
   }
-  return reasons.join('\n')
+}
+
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(`/api/v2${path}`, {
+      method,
+      cache: 'no-store',
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch {
+    throw new ApiError(0, { code: 'unreachable', message: 'Tally did not answer. Check that it is running, then try again.' })
+  }
+  if (response.status === 204) return undefined as T
+  const text = await response.text()
+  if (response.ok) return JSON.parse(text)
+  let fault: Fault = { code: 'unexpected', message: `Tally answered with status ${response.status}. Try again.` }
+  try {
+    fault = (JSON.parse(text) as { error?: Fault }).error ?? fault
+  } catch {
+    // A proxy in front of Tally answers with HTML.
+  }
+  throw new ApiError(response.status, fault)
+}
+
+const segment = encodeURIComponent
+const subscriptionPath = (machineId: string, subscriptionId: string) =>
+  `/machines/${segment(machineId)}/subscriptions/${segment(subscriptionId)}`
+
+export const api = {
+  refresh: () => request<State>('POST', '/refresh'),
+  pair: (code: string, name: string) => request<{ access: Access }>('POST', '/pair', { code, name, cookie: true }),
+  signOut: () => request<void>('DELETE', '/session'),
+  activate: (machineId: string, loginId: string) =>
+    request<State>('POST', `/machines/${segment(machineId)}/active`, { loginId }),
+  setFailover: (machineId: string, integration: string, settings: FailoverSettings) =>
+    request<State>('PUT', `/machines/${segment(machineId)}/failover/${segment(integration)}`, settings),
+  activity: (machineId: string) => request<Activity>('GET', `/machines/${segment(machineId)}/activity`),
+  updateSubscription: (id: string, update: { color?: number; sameAs?: string }) =>
+    request<State>('PATCH', `/subscriptions/${segment(id)}`, update),
+  setPins: (subscriptionIds: string[]) => request<State>('PUT', '/pins', { subscriptionIds }),
+  models: (machineId: string, subscriptionId: string) =>
+    request<{ models: { id: string; name: string }[] }>('GET', `${subscriptionPath(machineId, subscriptionId)}/models`),
+  setWarmup: (machineId: string, subscriptionId: string, settings: WarmupSettings) =>
+    request<State>('PUT', `${subscriptionPath(machineId, subscriptionId)}/warmup`, settings),
+  resetCredits: (machineId: string, subscriptionId: string) =>
+    request<{ credits: ResetCredit[] }>('GET', `${subscriptionPath(machineId, subscriptionId)}/reset-credits`),
+  useReset: (machineId: string, operationId: string, subscriptionId: string, creditId: string) =>
+    request<ResetOperation>('POST', `/machines/${segment(machineId)}/resets`, { operationId, subscriptionId, creditId }),
+  acknowledgeReset: (machineId: string, operationId: string) =>
+    request<ResetOperation>('POST', `/machines/${segment(machineId)}/resets/${segment(operationId)}/acknowledge`),
+  link: (url: string, code: string) => request<State>('POST', '/links', { url, code }),
+  unlink: (machineId: string) => request<State>('DELETE', `/links/${segment(machineId)}`),
+  createPairingCode: (access: Access) => request<{ code: string; expiresAt: string }>('POST', '/pairing-codes', { access }),
+  session: () => request<Client>('GET', '/session'),
+  clients: () => request<{ clients: Client[] }>('GET', '/clients'),
+  revokeClient: (id: string) => request<void>('DELETE', `/clients/${segment(id)}`),
 }

@@ -1,0 +1,723 @@
+openapi: 3.0.3
+info:
+  title: Tally
+  version: 2.0.0
+  description: >-
+    AI subscription usage and the active OpenCode account on each machine.
+    Nullable fields are always present; null means unknown or not applicable.
+servers:
+  - url: http://127.0.0.1:7484
+security:
+  - token: []
+  - session: []
+paths:
+  /healthz:
+    get:
+      operationId: health
+      security: []
+      responses:
+        '204': { description: The server is running. }
+  /readyz:
+    get:
+      operationId: ready
+      security: []
+      responses:
+        '204': { description: The first collection has finished. }
+        '503': { description: The first collection is still running. }
+  /api/v2/state:
+    get:
+      operationId: getState
+      summary: Read every machine, login and subscription
+      description: Answers from memory and never contacts a provider.
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v2/refresh:
+    post:
+      operationId: refresh
+      summary: Read usage from the providers now
+      description: >-
+        Waits for the providers and returns the new state. A subscription read
+        less than 15 seconds ago, or cooling down after a failure, is skipped.
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v2/events:
+    get:
+      operationId: watchState
+      summary: Stream the state after every change
+      description: >-
+        Server-sent events. Each `state` event carries a complete State; the
+        first is sent on connection.
+      responses:
+        '200':
+          description: The event stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/active:
+    post:
+      operationId: switchAccount
+      summary: Make a login the active one on a machine
+      description: >-
+        Changes OpenCode's default account for the login's integration. Threads pinned to an account are unaffected.
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SwitchRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/failover/{integration}:
+    put:
+      operationId: setFailover
+      summary: Set automatic switching for one integration on a machine
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+        - { $ref: '#/components/parameters/integration' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FailoverSettings' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/observations:
+    post:
+      operationId: observeUsage
+      summary: Report usage seen in a provider's response headers
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Observation' }
+      responses:
+        '204': { description: Done. }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/activity:
+    get:
+      operationId: getActivity
+      summary: Read a machine's recorded activity for 30 local days
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+      responses:
+        '200':
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Activity' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/subscriptions/{subscriptionId}/models:
+    get:
+      operationId: listWarmupModels
+      summary: List the models a warm-up can use
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+        - { $ref: '#/components/parameters/subscriptionId' }
+      responses:
+        '200':
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Models' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/subscriptions/{subscriptionId}/warmup:
+    put:
+      operationId: setWarmup
+      summary: Set a subscription's warm-ups and the machine that sends them
+      description: >-
+        One machine sends them. Turning them on moves them here, and turning them off reaches the machine that sends them. Refused while that machine is offline.
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+        - { $ref: '#/components/parameters/subscriptionId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WarmupSettings' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/subscriptions/{subscriptionId}/reset-credits:
+    get:
+      operationId: listResetCredits
+      summary: List a subscription's banked resets
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+        - { $ref: '#/components/parameters/subscriptionId' }
+      responses:
+        '200':
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResetCredits' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/resets:
+    post:
+      operationId: useReset
+      summary: Spend one banked reset
+      description: >-
+        Irreversible. Send it only after a person has confirmed this specific reset.
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ResetRequest' }
+      responses:
+        '200':
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResetOperation' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/resets/{operationId}/acknowledge:
+    post:
+      operationId: acknowledgeReset
+      summary: Accept that a reset's outcome is unknown
+      description: >-
+        Allows another reset. It never retries the first one.
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+        - { $ref: '#/components/parameters/operationId' }
+      responses:
+        '200':
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResetOperation' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/subscriptions/{subscriptionId}:
+    patch:
+      operationId: updateSubscription
+      summary: Change a subscription's color or mark it as the same account as another
+      description: >-
+        Shared with every linked machine.
+      parameters:
+        - { $ref: '#/components/parameters/subscriptionId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubscriptionUpdate' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/pins:
+    put:
+      operationId: setPins
+      summary: Choose the subscriptions a compact display shows
+      description: >-
+        Shared with every linked machine.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PinsRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/links:
+    post:
+      operationId: linkMachine
+      summary: Link this server to another one
+      description: >-
+        The code comes from the other server. One link works in both directions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LinkRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/links/{machineId}:
+    delete:
+      operationId: unlinkMachine
+      summary: Remove the link to a machine
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/link:
+    get:
+      operationId: openLink
+      summary: Carry a link between two Tally servers
+      description: A WebSocket reserved for linked servers. Its messages are not part of this contract.
+      responses:
+        '101': { description: The link is open. }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/pairing-codes:
+    post:
+      operationId: createPairingCode
+      summary: Create a code that lets one client or server pair
+      description: >-
+        It works once, for ten minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PairingCodeRequest' }
+      responses:
+        '200':
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PairingCode' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/clients:
+    get:
+      operationId: listClients
+      summary: List everything that has its own token
+      responses:
+        '200':
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Clients' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/clients/{clientId}:
+    delete:
+      operationId: revokeClient
+      summary: Revoke a client's token
+      parameters:
+        - { $ref: '#/components/parameters/clientId' }
+      responses:
+        '204': { description: Done. }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/pair:
+    post:
+      security: []
+      operationId: pair
+      summary: Exchange a pairing code for a token or a browser session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PairRequest' }
+      responses:
+        '200':
+          description: The result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PairResponse' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/session:
+    get:
+      operationId: getSession
+      summary: Read who the caller is and what access it has
+      responses:
+        '200':
+          description: The caller.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Client' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: signOut
+      summary: End this browser session
+      responses:
+        '204': { description: Done. }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/openapi.yaml:
+    get:
+      operationId: getOpenAPI
+      summary: Read this document
+      responses:
+        '200':
+          description: This document.
+          content:
+            application/yaml:
+              schema: { type: string }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    token: { type: http, scheme: bearer }
+    session: { type: apiKey, in: cookie, name: tally_session }
+  parameters:
+    machineId: { name: machineId, in: path, required: true, schema: { type: string } }
+    integration: { name: integration, in: path, required: true, schema: { type: string } }
+    subscriptionId: { name: subscriptionId, in: path, required: true, schema: { type: string } }
+    operationId: { name: operationId, in: path, required: true, schema: { type: string } }
+    clientId: { name: clientId, in: path, required: true, schema: { type: string } }
+  responses:
+    State:
+      description: The current state.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/State' }
+    Error:
+      description: The request was refused.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+  schemas:
+    State:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, generatedAt, machineId, machines, subscriptions, pins]
+      properties:
+        schemaVersion: { type: integer, enum: [1] }
+        generatedAt: { type: string, format: date-time }
+        machineId: { type: string, description: The machine that answered. }
+        machines: { type: array, items: { $ref: '#/components/schemas/Machine' } }
+        subscriptions: { type: array, items: { $ref: '#/components/schemas/Subscription' } }
+        pins: { type: array, items: { type: string }, description: "Subscription IDs a compact display shows, in order." }
+    Machine:
+      type: object
+      additionalProperties: false
+      required: [id, name, os, version, connection, lastSeenAt, problem, openCode, logins, failover]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        os: { type: string, description: "darwin, linux, or empty before the first contact." }
+        version: { type: string, description: Tally's version on this machine. }
+        openCode:
+          type: object
+          additionalProperties: false
+          required: [readAt, error]
+          properties:
+            readAt: { type: string, format: date-time, nullable: true }
+            error: { allOf: [{ $ref: '#/components/schemas/Fault' }], nullable: true }
+        connection: { type: string, enum: [local, online, offline] }
+        lastSeenAt: { type: string, format: date-time, nullable: true }
+        problem: { allOf: [{ $ref: '#/components/schemas/Fault' }], nullable: true, description: Why a linked machine cannot be reached. }
+        logins: { type: array, items: { $ref: '#/components/schemas/Login' } }
+        failover: { type: array, items: { $ref: '#/components/schemas/Failover' } }
+    FailoverSettings:
+      type: object
+      required: [enabled, thresholdPercent, loginIds]
+      properties: &failoverSettings
+        enabled: { type: boolean }
+        thresholdPercent: { type: number, minimum: 0, maximum: 50, description: Remaining allowance at which an account counts as used up. }
+        loginIds: { type: array, items: { type: string }, description: "The accounts it may switch to, best first." }
+    Failover:
+      type: object
+      additionalProperties: false
+      required: [integration, enabled, thresholdPercent, loginIds, nextLoginId, last, problem]
+      properties:
+        <<: *failoverSettings
+        integration: { type: string }
+        nextLoginId: { type: string, nullable: true, description: "The account it would switch to now. Null when failover is off, no listed account has allowance, or the active account is an API key." }
+        last: { allOf: [{ $ref: '#/components/schemas/FailoverSwitch' }], nullable: true }
+        problem: { allOf: [{ $ref: '#/components/schemas/Fault' }], nullable: true }
+    FailoverSwitch:
+      type: object
+      additionalProperties: false
+      required: [at, fromLoginId, toLoginId, reason]
+      properties:
+        at: { type: string, format: date-time }
+        fromLoginId: { type: string }
+        toLoginId: { type: string }
+        reason: { type: string }
+    Login:
+      type: object
+      description: A subscription's stored sign-in or API key on one machine.
+      additionalProperties: false
+      required: [id, subscriptionId, integration, label, active, needsSignIn]
+      properties:
+        id: { type: string, description: "OpenCode's credential ID, unique to the machine." }
+        subscriptionId: { type: string }
+        integration: { type: string, enum: [anthropic, openai, opencode, opencode-go, xai] }
+        label: { type: string }
+        active: { type: boolean, description: Whether OpenCode uses it by default for this integration. }
+        needsSignIn: { type: boolean }
+    Subscription:
+      type: object
+      additionalProperties: false
+      required: [id, provider, kind, name, identified, plan, usage, reading, color, merged, warmup, lastReset]
+      properties:
+        id: { type: string, description: The same on every machine when identified is true. }
+        provider: { type: string, enum: [anthropic, openai, opencode, opencode-go, xai] }
+        kind: { type: string, enum: [subscription, api_key] }
+        name: { type: string }
+        identified: { type: boolean }
+        plan: { type: string, nullable: true }
+        usage: { allOf: [{ $ref: '#/components/schemas/Usage' }], nullable: true }
+        reading: { $ref: '#/components/schemas/Reading' }
+        color: { type: integer, minimum: 0, maximum: 5 }
+        merged:
+          type: array
+          description: Other subscriptions a person has marked as this account.
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name]
+            properties:
+              id: { type: string }
+              name: { type: string, description: Empty while no machine reports it. }
+        warmup: { allOf: [{ $ref: '#/components/schemas/Warmup' }], nullable: true }
+        lastReset: { allOf: [{ $ref: '#/components/schemas/ResetOperation' }], nullable: true }
+    WarmupSettings:
+      type: object
+      required: [enabled, model, startTime]
+      properties: &warmupSettings
+        enabled: { type: boolean }
+        model: { type: string }
+        startTime: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', nullable: true, description: The earliest local time of day. }
+    Warmup:
+      type: object
+      additionalProperties: false
+      required: [enabled, model, startTime, machineId, nextAt, lastAttemptAt, message, needsAttention]
+      properties:
+        <<: *warmupSettings
+        machineId: { type: string }
+        nextAt: { type: string, format: date-time, nullable: true }
+        lastAttemptAt: { type: string, format: date-time, nullable: true }
+        message: { type: string }
+        needsAttention: { type: boolean }
+    Models:
+      type: object
+      additionalProperties: false
+      required: [models]
+      properties:
+        models:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name]
+            properties: { id: { type: string }, name: { type: string } }
+    ResetCredits:
+      type: object
+      additionalProperties: false
+      required: [credits]
+      properties:
+        credits:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, title, available, expiresAt]
+            properties:
+              id: { type: string }
+              title: { type: string }
+              available: { type: boolean }
+              expiresAt: { type: string, format: date-time, nullable: true }
+    ResetRequest:
+      type: object
+      required: [operationId, subscriptionId, creditId]
+      properties:
+        operationId: { type: string, format: uuid, description: Repeating it on the same machine returns the first result and never spends another credit. Always retry on the machine that was asked first. }
+        subscriptionId: { type: string }
+        creditId: { type: string, nullable: true, description: Null picks the available credit that expires first. }
+    ResetOperation:
+      type: object
+      additionalProperties: false
+      required: [id, machineId, subscriptionId, creditId, state, createdAt, updatedAt, acknowledged, error]
+      properties:
+        id: { type: string }
+        machineId: { type: string }
+        subscriptionId: { type: string }
+        creditId: { type: string, nullable: true }
+        state: { type: string, enum: [pending, confirmed, nothing_to_reset, no_credit, failed, unknown] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        acknowledged: { type: boolean }
+        error: { allOf: [{ $ref: '#/components/schemas/Fault' }], nullable: true }
+    Activity:
+      type: object
+      additionalProperties: false
+      required: [machineId, scannedAt, timezone, pricesAt, days]
+      properties:
+        machineId: { type: string }
+        scannedAt: { type: string, format: date-time }
+        timezone: { type: string }
+        pricesAt: { type: string, format: date-time, nullable: true }
+        days: { type: array, items: { $ref: '#/components/schemas/ActivityDay' } }
+    ActivityDay:
+      type: object
+      additionalProperties: false
+      required: [date, entries]
+      properties:
+        date: { type: string, format: date }
+        entries: { type: array, items: { $ref: '#/components/schemas/ActivityEntry' } }
+    ActivityEntry:
+      type: object
+      additionalProperties: false
+      required: [provider, model, requests, tokens, estimatedCost, unpricedRequests]
+      properties:
+        provider: { type: string }
+        model: { type: string }
+        requests: { type: integer }
+        tokens:
+          type: object
+          additionalProperties: false
+          required: [input, output, reasoning, cacheRead, cacheWrite]
+          properties:
+            input: { type: number }
+            output: { type: number }
+            reasoning: { type: number }
+            cacheRead: { type: number }
+            cacheWrite: { type: number }
+        estimatedCost: { type: number, description: "USD at API prices, not a charge." }
+        unpricedRequests: { type: integer }
+    SwitchRequest:
+      type: object
+      required: [loginId]
+      properties: { loginId: { type: string } }
+    PinsRequest:
+      type: object
+      required: [subscriptionIds]
+      properties: { subscriptionIds: { type: array, items: { type: string } } }
+    SubscriptionUpdate:
+      type: object
+      properties:
+        color: { type: integer, minimum: 0, maximum: 5 }
+        sameAs: { type: string, description: "Another subscription's ID, or empty to separate them again." }
+    Observation:
+      type: object
+      required: [loginId, windows]
+      properties:
+        loginId: { type: string }
+        windows:
+          type: array
+          items:
+            type: object
+            required: [id, usedPercent, resetsAt]
+            properties:
+              id: { type: string }
+              usedPercent: { type: number }
+              resetsAt: { type: string, format: date-time, nullable: true }
+    PairingCodeRequest:
+      type: object
+      required: [access]
+      properties: { access: { type: string, enum: [read, full] } }
+    PairingCode:
+      type: object
+      additionalProperties: false
+      required: [code, expiresAt]
+      properties: { code: { type: string }, expiresAt: { type: string, format: date-time } }
+    PairRequest:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        machineId: { type: string, description: Set by another Tally server. }
+        cookie: { type: boolean, description: Set a browser session cookie and return no token. }
+    PairResponse:
+      type: object
+      additionalProperties: false
+      required: [clientId, token, access, machineId, machineName]
+      properties:
+        clientId: { type: string }
+        token: { type: string, nullable: true }
+        access: { type: string, enum: [read, full] }
+        machineId: { type: string }
+        machineName: { type: string }
+    Clients:
+      type: object
+      additionalProperties: false
+      required: [clients]
+      properties:
+        clients:
+          type: array
+          items: { $ref: '#/components/schemas/Client' }
+    Client:
+      type: object
+      additionalProperties: false
+      required: [id, name, access, createdAt, machineId]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        access: { type: string, enum: [read, full] }
+        createdAt: { type: string, format: date-time, nullable: true, description: When it was paired. Null for the owner. }
+        machineId: { type: string, nullable: true, description: Set when the client is a linked server. }
+    LinkRequest:
+      type: object
+      required: [url, code]
+      properties: { url: { type: string }, code: { type: string } }
+    Reading:
+      type: object
+      additionalProperties: false
+      required: [observedAt, nextAttemptAt, stale, error]
+      properties:
+        observedAt: { type: string, format: date-time, nullable: true }
+        nextAttemptAt: { type: string, format: date-time, nullable: true }
+        stale: { type: boolean }
+        error: { allOf: [{ $ref: '#/components/schemas/Fault' }], nullable: true }
+    Usage:
+      type: object
+      additionalProperties: false
+      required: [windows, extraUsage, credits, resetsAvailable]
+      properties:
+        windows: { type: array, items: { $ref: '#/components/schemas/Window' } }
+        extraUsage: { allOf: [{ $ref: '#/components/schemas/ExtraUsage' }], nullable: true }
+        credits: { allOf: [{ $ref: '#/components/schemas/Credits' }], nullable: true }
+        resetsAvailable: { type: integer, nullable: true }
+    Window:
+      type: object
+      additionalProperties: false
+      required: [id, label, scope, overview, durationSeconds, usedPercent, remainingPercent, resetsAt, observedAt, resetPassed, runsOutAt]
+      properties:
+        id: { type: string }
+        label: { type: string }
+        scope: { type: string, enum: [account, model, other] }
+        overview: { type: boolean, description: Whether a summary should show this window. }
+        durationSeconds: { type: number, nullable: true }
+        usedPercent: { type: number, nullable: true }
+        remainingPercent: { type: number, minimum: 0, maximum: 100, nullable: true }
+        resetsAt: { type: string, format: date-time, nullable: true }
+        observedAt: { type: string, format: date-time, description: Can be newer than the subscription's reading when a model response reported this window. }
+        resetPassed: { type: boolean, description: The reading is older than the window's reset. }
+        runsOutAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the average pace so far reaches the limit, if that is before the reset.
+    ExtraUsage:
+      type: object
+      additionalProperties: false
+      required: [enabled, used, limit]
+      properties:
+        enabled: { type: boolean, nullable: true }
+        used: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+        limit: { allOf: [{ $ref: '#/components/schemas/Money' }], nullable: true }
+    Money:
+      type: object
+      additionalProperties: false
+      required: [amount, currency]
+      properties:
+        amount: { type: string, description: A decimal number. }
+        currency: { type: string, description: An ISO 4217 code or `credits`. }
+    Credits:
+      type: object
+      additionalProperties: false
+      required: [balance, unlimited]
+      properties:
+        balance: { type: string, nullable: true }
+        unlimited: { type: boolean }
+    Fault:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: >-
+            Stable, and safe to act on. Requests can answer unauthorized, forbidden, code_invalid, code_read_only,
+            not_found, invalid_request, already_linked, link_unreachable, reset_blocked, reset_conflict,
+            credentials_expired, machine_offline, machine_no_answer, opencode_not_running or not_saved. A reset can report reset_unknown.
+            Treat any other code as a failure
+            and show the message.
+        message: { type: string, description: One or two sentences to show a person. }
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error: { $ref: '#/components/schemas/Fault' }

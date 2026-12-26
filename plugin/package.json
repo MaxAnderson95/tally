@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json.schemastore.org/package.json",
+  "name": "tally-opencode-plugin",
+  "version": "0.1.0",
+  "description": "Account switching, thread pinning and usage reporting for Tally in OpenCode",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "main": "./server.ts",
+  "exports": {
+    ".": "./server.ts",
+    "./server": "./server.ts",
+    "./tui": "./tui.tsx"
+  },
+  "scripts": {
+    "types": "openapi-typescript ../api/openapi.yaml -o openapi.ts",
+    "check": "tsc",
+    "test": "bun test"
+  },
+  "engines": {
+    "opencode": ">=2.6.7"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": "2.6.7",
+    "@opentui/core": "*",
+    "@opentui/solid": "*",
+    "solid-js": "*"
+  },
+  "devDependencies": {
+    "@opencode/client": "2.6.7",
+    "@opencode/plugin": "2.6.7",
+    "@opencode/theme": "2.6.7",
+    "@opentui/core": "0.9.18",
+    "@opentui/solid": "0.9.18",
+    "@types/bun": "^1.3.14",
+    "openapi-typescript": "7.10.1",
+    "solid-js": "^1.9.14",
+    "typescript": "^5.9.3"
+  }
+}

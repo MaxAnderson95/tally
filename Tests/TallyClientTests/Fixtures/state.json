@@ -1,0 +1,649 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-25T17:46:28.22608-05:00",
+  "machineId": "machine_laptop",
+  "machines": [
+    {
+      "id": "machine_laptop",
+      "name": "Laptop",
+      "os": "darwin",
+      "version": "demo",
+      "connection": "local",
+      "lastSeenAt": "2026-12-25T17:46:28.226088-05:00",
+      "problem": null,
+      "openCode": {
+        "readAt": "2026-12-25T17:46:27.308118-05:00",
+        "error": null
+      },
+      "logins": [
+        {
+          "id": "cred_work_laptop",
+          "subscriptionId": "sub_bdd1b6f553bddd5fea737344",
+          "integration": "anthropic",
+          "label": "Work",
+          "active": false,
+          "needsSignIn": false
+        },
+        {
+          "id": "cred_personal_laptop",
+          "subscriptionId": "sub_bd7128d2694c7101a72c5a68",
+          "integration": "anthropic",
+          "label": "Personal",
+          "active": true,
+          "needsSignIn": false
+        },
+        {
+          "id": "cred_api_laptop",
+          "subscriptionId": "sub_8973b2bb1928f13d7487b5a9",
+          "integration": "anthropic",
+          "label": "Company API",
+          "active": false,
+          "needsSignIn": false
+        },
+        {
+          "id": "cred_openai_laptop",
+          "subscriptionId": "sub_4756890ec0c4e644d56241b5",
+          "integration": "openai",
+          "label": "Personal",
+          "active": true,
+          "needsSignIn": false
+        },
+        {
+          "id": "cred_side_laptop",
+          "subscriptionId": "sub_38d13c27bdc471894f3871fa",
+          "integration": "anthropic",
+          "label": "Side project",
+          "active": false,
+          "needsSignIn": false
+        },
+        {
+          "id": "cred_go_laptop",
+          "subscriptionId": "sub_43b807a5d43922672d2dc53c",
+          "integration": "opencode-go",
+          "label": "Go",
+          "active": true,
+          "needsSignIn": false
+        }
+      ],
+      "failover": [
+        {
+          "integration": "anthropic",
+          "enabled": true,
+          "thresholdPercent": 5,
+          "loginIds": [
+            "cred_personal_laptop",
+            "cred_side_laptop"
+          ],
+          "last": null,
+          "problem": null
+        },
+        {
+          "integration": "openai",
+          "enabled": false,
+          "thresholdPercent": 2,
+          "loginIds": [],
+          "last": null,
+          "problem": null
+        },
+        {
+          "integration": "opencode-go",
+          "enabled": false,
+          "thresholdPercent": 2,
+          "loginIds": [],
+          "last": null,
+          "problem": null
+        }
+      ]
+    },
+    {
+      "id": "machine_devbox",
+      "name": "Devbox",
+      "os": "linux",
+      "version": "demo",
+      "connection": "online",
+      "lastSeenAt": "2026-12-25T17:46:28.226089-05:00",
+      "problem": null,
+      "openCode": {
+        "readAt": "2026-12-25T17:46:26.155189-05:00",
+        "error": null
+      },
+      "logins": [
+        {
+          "id": "cred_work_devbox",
+          "subscriptionId": "sub_bdd1b6f553bddd5fea737344",
+          "integration": "anthropic",
+          "label": "Work",
+          "active": false,
+          "needsSignIn": false
+        },
+        {
+          "id": "cred_personal_devbox",
+          "subscriptionId": "sub_bd7128d2694c7101a72c5a68",
+          "integration": "anthropic",
+          "label": "Personal",
+          "active": true,
+          "needsSignIn": false
+        },
+        {
+          "id": "cred_api_devbox",
+          "subscriptionId": "sub_8973b2bb1928f13d7487b5a9",
+          "integration": "anthropic",
+          "label": "Company API",
+          "active": false,
+          "needsSignIn": false
+        },
+        {
+          "id": "cred_openai_devbox",
+          "subscriptionId": "sub_4756890ec0c4e644d56241b5",
+          "integration": "openai",
+          "label": "Personal",
+          "active": true,
+          "needsSignIn": false
+        },
+        {
+          "id": "cred_go_old_devbox",
+          "subscriptionId": "sub_fa724074672b9664c2356d09",
+          "integration": "opencode-go",
+          "label": "Old key",
+          "active": true,
+          "needsSignIn": false
+        },
+        {
+          "id": "cred_xai_devbox",
+          "subscriptionId": "sub_ea0190c508a70ce57857695f",
+          "integration": "xai",
+          "label": "Grok",
+          "active": true,
+          "needsSignIn": false
+        }
+      ],
+      "failover": [
+        {
+          "integration": "anthropic",
+          "enabled": true,
+          "thresholdPercent": 5,
+          "loginIds": [
+            "cred_personal_devbox"
+          ],
+          "last": {
+            "at": "2026-12-25T22:46:26.099755Z",
+            "fromLoginId": "cred_work_devbox",
+            "toLoginId": "cred_personal_devbox",
+            "reason": "5-hour limit of Work reached 5% remaining or less."
+          },
+          "problem": null
+        },
+        {
+          "integration": "openai",
+          "enabled": false,
+          "thresholdPercent": 2,
+          "loginIds": [],
+          "last": null,
+          "problem": null
+        },
+        {
+          "integration": "opencode-go",
+          "enabled": false,
+          "thresholdPercent": 2,
+          "loginIds": [],
+          "last": null,
+          "problem": null
+        },
+        {
+          "integration": "xai",
+          "enabled": false,
+          "thresholdPercent": 2,
+          "loginIds": [],
+          "last": null,
+          "problem": null
+        }
+      ]
+    }
+  ],
+  "subscriptions": [
+    {
+      "id": "sub_bdd1b6f553bddd5fea737344",
+      "provider": "anthropic",
+      "kind": "subscription",
+      "name": "Work",
+      "identified": true,
+      "plan": "Team Premium",
+      "usage": {
+        "windows": [
+          {
+            "id": "session",
+            "label": "5-hour",
+            "scope": "account",
+            "overview": true,
+            "durationSeconds": 18000,
+            "usedPercent": 97,
+            "resetsAt": "2026-12-26T00:55:01Z",
+            "observedAt": "2026-12-25T17:46:26.155326-05:00",
+            "remainingPercent": 3,
+            "resetPassed": false,
+            "runsOutAt": "2026-12-25T22:51:44.252913402Z"
+          },
+          {
+            "id": "weekly_all",
+            "label": "Weekly",
+            "scope": "account",
+            "overview": true,
+            "durationSeconds": 604800,
+            "usedPercent": 64,
+            "resetsAt": "2026-12-28T20:45:01Z",
+            "observedAt": "2026-12-25T17:46:26.155326-05:00",
+            "remainingPercent": 36,
+            "resetPassed": false,
+            "runsOutAt": "2026-12-28T05:54:44.055196875Z"
+          },
+          {
+            "id": "weekly_scoped:fable",
+            "label": "Fable weekly",
+            "scope": "model",
+            "overview": true,
+            "durationSeconds": 604800,
+            "usedPercent": 20,
+            "resetsAt": "2026-12-28T20:45:01Z",
+            "observedAt": "2026-12-25T17:46:26.155326-05:00",
+            "remainingPercent": 80,
+            "resetPassed": false,
+            "runsOutAt": null
+          }
+        ],
+        "extraUsage": {
+          "enabled": true,
+          "used": {
+            "amount": "12.5",
+            "currency": "USD"
+          },
+          "limit": {
+            "amount": "50",
+            "currency": "USD"
+          }
+        },
+        "credits": null,
+        "resetsAvailable": null
+      },
+      "reading": {
+        "observedAt": "2026-12-25T17:46:26.155326-05:00",
+        "nextAttemptAt": "2026-12-25T17:48:26.155326-05:00",
+        "stale": false,
+        "error": null
+      },
+      "color": 4,
+      "merged": [],
+      "warmup": null,
+      "lastReset": null
+    },
+    {
+      "id": "sub_bd7128d2694c7101a72c5a68",
+      "provider": "anthropic",
+      "kind": "subscription",
+      "name": "Personal",
+      "identified": true,
+      "plan": "Max",
+      "usage": {
+        "windows": [
+          {
+            "id": "session",
+            "label": "5-hour",
+            "scope": "account",
+            "overview": true,
+            "durationSeconds": 18000,
+            "usedPercent": 38,
+            "resetsAt": "2026-12-26T00:55:01Z",
+            "observedAt": "2026-12-25T17:46:26.155287-05:00",
+            "remainingPercent": 62,
+            "resetPassed": false,
+            "runsOutAt": null
+          },
+          {
+            "id": "weekly_all",
+            "label": "Weekly",
+            "scope": "account",
+            "overview": true,
+            "durationSeconds": 604800,
+            "usedPercent": 71,
+            "resetsAt": "2026-12-28T20:45:01Z",
+            "observedAt": "2026-12-25T17:46:26.155287-05:00",
+            "remainingPercent": 29,
+            "resetPassed": false,
+            "runsOutAt": "2026-12-27T14:48:42.345474647Z"
+          },
+          {
+            "id": "weekly_scoped:fable",
+            "label": "Fable weekly",
+            "scope": "model",
+            "overview": true,
+            "durationSeconds": 604800,
+            "usedPercent": 5,
+            "resetsAt": "2026-12-28T20:45:01Z",
+            "observedAt": "2026-12-25T17:46:26.155287-05:00",
+            "remainingPercent": 95,
+            "resetPassed": false,
+            "runsOutAt": null
+          }
+        ],
+        "extraUsage": {
+          "enabled": false,
+          "used": {
+            "amount": "12.5",
+            "currency": "USD"
+          },
+          "limit": {
+            "amount": "50",
+            "currency": "USD"
+          }
+        },
+        "credits": null,
+        "resetsAvailable": null
+      },
+      "reading": {
+        "observedAt": "2026-12-25T17:46:26.155287-05:00",
+        "nextAttemptAt": "2026-12-25T17:48:26.155287-05:00",
+        "stale": false,
+        "error": null
+      },
+      "color": 3,
+      "merged": [],
+      "warmup": {
+        "enabled": true,
+        "model": "claude-haiku-demo",
+        "startTime": null,
+        "machineId": "machine_laptop",
+        "nextAt": "2026-12-26T01:05:59Z",
+        "lastAttemptAt": null,
+        "message": "Scheduled after the current window",
+        "needsAttention": false
+      },
+      "lastReset": null
+    },
+    {
+      "id": "sub_8973b2bb1928f13d7487b5a9",
+      "provider": "anthropic",
+      "kind": "api_key",
+      "name": "Company API",
+      "identified": true,
+      "plan": null,
+      "usage": null,
+      "reading": {
+        "observedAt": null,
+        "nextAttemptAt": null,
+        "stale": false,
+        "error": null
+      },
+      "color": 2,
+      "merged": [],
+      "warmup": null,
+      "lastReset": null
+    },
+    {
+      "id": "sub_38d13c27bdc471894f3871fa",
+      "provider": "anthropic",
+      "kind": "subscription",
+      "name": "Side project",
+      "identified": true,
+      "plan": "Max",
+      "usage": {
+        "windows": [
+          {
+            "id": "session",
+            "label": "5-hour",
+            "scope": "account",
+            "overview": true,
+            "durationSeconds": 18000,
+            "usedPercent": 0,
+            "resetsAt": "2026-12-26T00:55:01Z",
+            "observedAt": "2026-12-25T17:45:02.346315-05:00",
+            "remainingPercent": 100,
+            "resetPassed": false,
+            "runsOutAt": null
+          },
+          {
+            "id": "weekly_all",
+            "label": "Weekly",
+            "scope": "account",
+            "overview": true,
+            "durationSeconds": 604800,
+            "usedPercent": 3,
+            "resetsAt": "2026-12-28T20:45:01Z",
+            "observedAt": "2026-12-25T17:45:02.346315-05:00",
+            "remainingPercent": 97,
+            "resetPassed": false,
+            "runsOutAt": null
+          },
+          {
+            "id": "weekly_scoped:fable",
+            "label": "Fable weekly",
+            "scope": "model",
+            "overview": true,
+            "durationSeconds": 604800,
+            "usedPercent": 0,
+            "resetsAt": "2026-12-28T20:45:01Z",
+            "observedAt": "2026-12-25T17:45:02.346315-05:00",
+            "remainingPercent": 100,
+            "resetPassed": false,
+            "runsOutAt": null
+          }
+        ],
+        "extraUsage": {
+          "enabled": false,
+          "used": {
+            "amount": "12.5",
+            "currency": "USD"
+          },
+          "limit": {
+            "amount": "50",
+            "currency": "USD"
+          }
+        },
+        "credits": null,
+        "resetsAvailable": null
+      },
+      "reading": {
+        "observedAt": "2026-12-25T17:45:02.346315-05:00",
+        "nextAttemptAt": "2026-12-25T17:47:02.346315-05:00",
+        "stale": false,
+        "error": null
+      },
+      "color": 0,
+      "merged": [],
+      "warmup": null,
+      "lastReset": null
+    },
+    {
+      "id": "sub_4756890ec0c4e644d56241b5",
+      "provider": "openai",
+      "kind": "subscription",
+      "name": "Personal",
+      "identified": true,
+      "plan": "Pro 20x",
+      "usage": {
+        "windows": [
+          {
+            "id": "rate_limit:primary",
+            "label": "5-hour",
+            "scope": "account",
+            "overview": true,
+            "durationSeconds": 18000,
+            "usedPercent": 12,
+            "resetsAt": "2026-12-26T01:16:26.155282Z",
+            "observedAt": "2026-12-25T17:46:26.155284-05:00",
+            "remainingPercent": 88,
+            "resetPassed": false,
+            "runsOutAt": null
+          },
+          {
+            "id": "rate_limit:secondary",
+            "label": "Weekly",
+            "scope": "account",
+            "overview": true,
+            "durationSeconds": 604800,
+            "usedPercent": 88,
+            "resetsAt": "2026-12-28T22:59:46.155282Z",
+            "observedAt": "2026-12-25T17:46:26.155284-05:00",
+            "remainingPercent": 12,
+            "resetPassed": false,
+            "runsOutAt": "2026-12-26T11:50:04.337102454Z"
+          }
+        ],
+        "extraUsage": null,
+        "credits": {
+          "balance": "25",
+          "unlimited": false
+        },
+        "resetsAvailable": 2
+      },
+      "reading": {
+        "observedAt": "2026-12-25T17:46:26.155284-05:00",
+        "nextAttemptAt": "2026-12-25T17:48:26.155284-05:00",
+        "stale": false,
+        "error": null
+      },
+      "color": 1,
+      "merged": [],
+      "warmup": null,
+      "lastReset": {
+        "id": "6f1c9c1e-0d5e-4a55-9d2b-7c5f0a3d1e11",
+        "machineId": "machine_devbox",
+        "subscriptionId": "sub_4756890ec0c4e644d56241b5",
+        "creditId": "credit_2",
+        "state": "unknown",
+        "createdAt": "2026-12-25T22:46:26.142453Z",
+        "updatedAt": "2026-12-25T22:46:26.150524Z",
+        "acknowledged": false,
+        "error": {
+          "code": "reset_unknown",
+          "message": "OpenAI may have used the credit, but did not confirm it. Check the limits, then acknowledge this before using another reset."
+        }
+      }
+    },
+    {
+      "id": "sub_43b807a5d43922672d2dc53c",
+      "provider": "opencode-go",
+      "kind": "subscription",
+      "name": "Go",
+      "identified": true,
+      "plan": "Go",
+      "usage": {
+        "windows": [
+          {
+            "id": "rolling",
+            "label": "5-hour",
+            "scope": "account",
+            "overview": true,
+            "durationSeconds": 18000,
+            "usedPercent": 100,
+            "resetsAt": "2026-12-26T00:55:01Z",
+            "observedAt": "2026-12-25T17:45:02.34623-05:00",
+            "remainingPercent": 0,
+            "resetPassed": false,
+            "runsOutAt": null
+          },
+          {
+            "id": "weekly",
+            "label": "Weekly",
+            "scope": "account",
+            "overview": true,
+            "durationSeconds": 604800,
+            "usedPercent": 45,
+            "resetsAt": "2026-12-28T20:45:01Z",
+            "observedAt": "2026-12-25T17:45:02.34623-05:00",
+            "remainingPercent": 55,
+            "resetPassed": false,
+            "runsOutAt": null
+          },
+          {
+            "id": "monthly",
+            "label": "Monthly",
+            "scope": "account",
+            "overview": true,
+            "durationSeconds": null,
+            "usedPercent": 30,
+            "resetsAt": "2027-01-07T10:45:02Z",
+            "observedAt": "2026-12-25T17:45:02.34623-05:00",
+            "remainingPercent": 70,
+            "resetPassed": false,
+            "runsOutAt": null
+          }
+        ],
+        "extraUsage": null,
+        "credits": null,
+        "resetsAvailable": null
+      },
+      "reading": {
+        "observedAt": "2026-12-25T17:45:02.34623-05:00",
+        "nextAttemptAt": "2026-12-25T17:47:02.34623-05:00",
+        "stale": false,
+        "error": null
+      },
+      "color": 1,
+      "merged": [],
+      "warmup": null,
+      "lastReset": null
+    },
+    {
+      "id": "sub_fa724074672b9664c2356d09",
+      "provider": "opencode-go",
+      "kind": "subscription",
+      "name": "Old key",
+      "identified": true,
+      "plan": null,
+      "usage": null,
+      "reading": {
+        "observedAt": null,
+        "nextAttemptAt": null,
+        "stale": true,
+        "error": {
+          "code": "credentials_rejected",
+          "message": "OpenCode Go rejected this API key. It may have expired; replace it in OpenCode."
+        }
+      },
+      "color": 5,
+      "merged": [],
+      "warmup": null,
+      "lastReset": null
+    },
+    {
+      "id": "sub_ea0190c508a70ce57857695f",
+      "provider": "xai",
+      "kind": "subscription",
+      "name": "Grok",
+      "identified": true,
+      "plan": "SuperGrok",
+      "usage": {
+        "windows": [
+          {
+            "id": "weekly",
+            "label": "Weekly",
+            "scope": "account",
+            "overview": true,
+            "durationSeconds": 604800,
+            "usedPercent": 22,
+            "resetsAt": "2026-12-28T20:45:01Z",
+            "observedAt": "2026-12-25T17:46:26.155276-05:00",
+            "remainingPercent": 78,
+            "resetPassed": false,
+            "runsOutAt": null
+          }
+        ],
+        "extraUsage": null,
+        "credits": null,
+        "resetsAvailable": null
+      },
+      "reading": {
+        "observedAt": "2026-12-25T17:46:26.155276-05:00",
+        "nextAttemptAt": "2026-12-25T17:48:26.155276-05:00",
+        "stale": false,
+        "error": null
+      },
+      "color": 0,
+      "merged": [],
+      "warmup": null,
+      "lastReset": null
+    }
+  ],
+  "pins": [
+    "sub_4756890ec0c4e644d56241b5"
+  ]
+}
