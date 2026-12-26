@@ -75,7 +75,7 @@ const tally = createTally()
 const report = createReporter(tally)
 
 const setup: Setup = async (ctx) => {
-  const accounts = createAccounts(ctx)
+  const accounts = createAccounts(ctx, tally)
 
   // What each session last sent a request with. Requests that share a pin can fail together, and by the time the second
   // failure arrives the first one has already cleared the pin.

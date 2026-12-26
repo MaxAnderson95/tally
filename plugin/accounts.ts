@@ -1,6 +1,8 @@
 import type { Plugin } from "@opencode/plugin"
 import { BACKUPS_KEY, canReplace, METADATA_KEY, readBackups, readPins, type CredentialConnection } from "./rpc.ts"
+import { subscriptionOf, thisMachine, usedUp } from "./display.ts"
 import type { Credential } from "./swap.ts"
+import type { Tally } from "./tally.ts"
 
 export type Context = Pick<Parameters<Plugin.Plugin["setup"]>[0], "integration" | "session">
 
@@ -30,8 +32,9 @@ export interface Accounts {
   /** The credentials of every saved account that can sign in. */
   saved(integrationID: string): Promise<Credential[]>
   /**
-   * Moves the thread to its next backup, or to the default account without one, unless it already left the pinned one,
-   * and tells the user why. False when there is nothing to fall back to because the pinned account is also the default.
+   * Moves the thread to a backup that isn't used up and can sign in, or to the default account without one, unless it
+   * already left the pinned one, and tells the user why. False when there is nothing to fall back to because the pinned
+   * account is also the default.
    */
   fallBack(sessionID: string, integrationID: string, pinned: { id: string; label?: string }, reason: string): Promise<boolean>
 }
@@ -39,7 +42,7 @@ export interface Accounts {
 // Every location's plugin instance shares this process and can write the same session.
 let writes: Promise<unknown> = Promise.resolve()
 
-export function createAccounts(ctx: Context): Accounts {
+export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accounts {
   const root = async (sessionID: string) => {
     let session = await ctx.session.get({ sessionID })
     while (session.parentID) session = await ctx.session.get({ sessionID: session.parentID })
@@ -86,24 +89,51 @@ export function createAccounts(ctx: Context): Accounts {
     return result
   }
 
+  const resolve = (connection: CredentialConnection) =>
+    ctx.integration.connection.resolve(connection).catch(() => undefined)
+
+  /** The backups Tally doesn't show as used up, or all of them when it doesn't answer. API keys come last. */
+  const withAllowance = async (integrationID: string, backups: CredentialConnection[]) => {
+    const isKey = (backup: CredentialConnection) => Number(backup.method === "key")
+    const ordered = backups.toSorted((a, b) => isKey(a) - isKey(b))
+    const state = backups.length ? await tally.state().catch(() => undefined) : undefined
+    const machine = state && thisMachine(state)
+    if (!machine) return ordered
+    const threshold = machine.failover.find((rule) => rule.integration === integrationID)?.thresholdPercent ?? 0
+    return ordered.filter((backup) => {
+      const login = machine.logins.find(({ id }) => id === backup.id)
+      const subscription = login && subscriptionOf(state, login)
+      return !subscription || !usedUp(subscription, threshold)
+    })
+  }
+
   const fallBack: Accounts["fallBack"] = async (sessionID, integrationID, pinned, reason) => {
     const { name, active, accounts } = await integration(integrationID)
     const isDefault = active?.type === "credential" && active.id === pinned.id
+    const saved = (readBackups((await root(sessionID)).metadata)[integrationID] ?? []).flatMap((id) =>
+      accounts.filter((item) => item.id === id && id !== pinned.id && canReplace(integrationID, item, active)),
+    )
+    let backup: CredentialConnection | undefined
+    for (const candidate of await withAllowance(integrationID, saved)) {
+      if (!(await resolve(candidate))) continue
+      backup = candidate
+      break
+    }
+    // Pinning the default keeps the backups, which can work again after a reset or an outage. An API key is only followed:
+    // it has no limit that would ever move the thread off it.
+    const keepsBackups = saved.length > 0 && active?.type === "credential" && active.method !== "key"
+    const account = backup ?? (keepsBackups ? active : undefined)
     // Subagents share the pin and can fail together; only the first one reports it.
     const { rootID, pin, changed } = await write(sessionID, integrationID, (current) => {
-      if (current.account !== pinned.id) return current
-      // Each backup is tried once, so accounts that all refuse can't pass a request around forever.
-      const [account, ...backups] = current.backups.filter(
-        (id) => id !== pinned.id && accounts.some((item) => item.id === id && canReplace(integrationID, item, active)),
-      )
-      return !account && isDefault ? current : { account, backups }
+      if (current.account !== pinned.id || (!backup && isDefault)) return current
+      // The account it leaves isn't kept, so accounts that all refuse can't pass a request around forever.
+      const backups = current.backups.filter((id) => id !== account?.id && saved.some((item) => item.id === id))
+      return account ? { account: account.id, backups } : { backups: [] }
     })
     if (!changed) return pin.account !== pinned.id
-    const account = pinned.label ? `${name} account "${pinned.label}"` : `The ${name} account this thread was using`
-    const next = pin.account
-      ? `its backup, "${label(accounts.find((item) => item.id === pin.account))}"`
-      : `the default account, "${label(active)}"`
-    const message = `${account} ${reason}. This thread now uses ${next}.`
+    const left = pinned.label ? `${name} account "${pinned.label}"` : `The ${name} account this thread was using`
+    const next = backup ? `its backup, "${label(backup)}"` : `the default account, "${label(active)}"`
+    const message = `${left} ${reason}. This thread now uses ${next}.`
     await ctx.session.synthetic({
       sessionID: rootID,
       text: `<account-notice>${message} Mention this to the user in one sentence in your next reply. It needs no other action.</account-notice>`,
@@ -112,9 +142,6 @@ export function createAccounts(ctx: Context): Accounts {
     })
     return true
   }
-
-  const resolve = (connection: CredentialConnection) =>
-    ctx.integration.connection.resolve(connection).catch(() => undefined)
 
   const pinned: Accounts["pinned"] = async (sessionID, integrationID) => {
     const id = readPins((await root(sessionID)).metadata)[integrationID]
