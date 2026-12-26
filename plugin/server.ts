@@ -101,8 +101,7 @@ const setup: Setup = async (ctx) => {
         sent.set(key, { integrationID, pinned: pinned.connection, loginID: pinned.connection.id })
         return swapped
       }
-      if (await accounts.fallBack(scope.sessionID, integrationID, pinned.connection, "can't be used for this request"))
-        return authenticate(scope, target)
+      await accounts.fallBack(scope.sessionID, integrationID, pinned.connection, "can't be used for this request")
     }
     const isDefault = !!active && carries(target, active.credential)
     if (REPORTS_USAGE.has(integrationID))

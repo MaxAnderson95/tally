@@ -119,16 +119,16 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
       backup = candidate
       break
     }
-    // Pinning the default keeps the backups, which can work again after a reset or an outage.
-    const account = backup ?? (saved.length && active?.type === "credential" ? active : undefined)
+    // Pinning the default keeps the backups, which can work again after a reset or an outage. An API key is only followed:
+    // it has no limit that would ever move the thread off it.
+    const keepsBackups = saved.length > 0 && active?.type === "credential" && active.method !== "key"
+    const account = backup ?? (keepsBackups ? active : undefined)
     // Subagents share the pin and can fail together; only the first one reports it.
     const { rootID, pin, changed } = await write(sessionID, integrationID, (current) => {
       if (current.account !== pinned.id || (!backup && isDefault)) return current
-      // The backups may have changed while this looked for one.
-      if (backup && !current.backups.includes(backup.id)) return current
       // The account it leaves isn't kept, so accounts that all refuse can't pass a request around forever.
       const backups = current.backups.filter((id) => id !== account?.id && saved.some((item) => item.id === id))
-      return { account: account?.id, backups }
+      return account ? { account: account.id, backups } : { backups: [] }
     })
     if (!changed) return pin.account !== pinned.id
     const left = pinned.label ? `${name} account "${pinned.label}"` : `The ${name} account this thread was using`

@@ -38,7 +38,6 @@ async function harness(integrationID: string) {
         active: async () => connections[0],
         resolve: async ({ id }: { id: string }) => {
           resolved.push(id)
-          if (id === "other") return { type: "oauth", access: "token-other" }
           return { type: "key", key: `key-${id}`, metadata: { accountID: `account-${id}` } }
         },
       },
@@ -74,19 +73,6 @@ test("requests refused together all retry on the default account, with one notic
   // The default account running out is an ordinary failure.
   expect(await send("one")).toBe("key-work")
   expect(await refuse("one")).toEqual({ retry: false })
-})
-
-test("sends a request the pinned account can't take on its backup, not on the default", async () => {
-  const { hooks, sessions, connections, notices } = await harness("acme")
-  const fetched = spyOn(globalThis, "fetch").mockRejectedValue(new Error("refused"))
-  stops.push(() => fetched.mockRestore())
-  // Its credential is of another type than the default's, so it can't be swapped in.
-  connections.push({ type: "credential", id: "other", label: "other", method: "key" })
-  sessions.root.metadata = { sessionAccount: { acme: "other" }, tallyBackupAccounts: { acme: ["home"] } }
-  const request = new Request("https://api.test", { headers: { "x-api-key": "key-work" } })
-  await hooks.get("http.request")!({ sessionID: "one", kind: "primary", model: { providerID: "acme-models" }, request })
-  expect(request.headers.get("x-api-key")).toBe("key-home")
-  expect(notices).toHaveLength(1)
 })
 
 test("matches the account header to the token after another OpenCode process switches the default", async () => {

@@ -17,7 +17,7 @@ const api = { type: "credential", id: "cred_api", label: "API", method: "key" } 
 const third = { ...home, id: "cred_third", label: "Third" }
 
 /** `left` is what Tally shows as remaining for each account, with failover at 10%. Without it Tally doesn't answer. */
-function harness(options: { broken?: string[]; id?: string; left?: Record<string, number>; onUsage?: () => void } = {}) {
+function harness(options: { broken?: string[]; id?: string; left?: Record<string, number> } = {}) {
   const sessions = new Map<string, FakeSession>([
     ["root", { id: "root", metadata: { other: 1 } }],
     ["child", { id: "child", parentID: "root", metadata: { sessionAccount: { anthropic: "cred_stale" } } }],
@@ -49,7 +49,6 @@ function harness(options: { broken?: string[]; id?: string; left?: Record<string
   } as unknown as Context
   const tally = {
     state: async () => {
-      options.onUsage?.()
       if (!options.left) throw new Error("Tally is not running")
       const state = fixture()
       const machine = state.machines.find(({ id }) => id === state.machineId)!
@@ -160,15 +159,15 @@ describe("accounts", () => {
     expect(await move({ cred_third: 9, cred_api: 0 })).toBe("Work")
   })
 
-  test("leaves the pin alone when the backup was removed while it looked for one", async () => {
-    const metadata = { sessionAccount: { anthropic: "cred_home" } }
-    const { accounts, sessions, notices } = harness({
-      onUsage: () => void (sessions.get("root")!.metadata = metadata),
-    })
-    sessions.get("root")!.metadata = { ...metadata, tallyBackupAccounts: { anthropic: ["cred_api"] } }
-    expect(await accounts.fallBack("root", "anthropic", home, "is out of usage")).toBe(false)
-    expect(sessions.get("root")?.metadata).toEqual(metadata)
-    expect(notices).toHaveLength(0)
+  test("follows an API-key default instead of pinning the thread to it", async () => {
+    const { accounts, sessions, integration } = harness({ left: { cred_work: 0 } })
+    integration.connections = [api, work, home]
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_work"] },
+    }
+    expect(await accounts.fallBack("root", "anthropic", home, "is out of usage")).toBe(true)
+    expect(sessions.get("root")?.metadata).toEqual({})
   })
 
   test("falls back when the default changes to a different kind of login", async () => {
