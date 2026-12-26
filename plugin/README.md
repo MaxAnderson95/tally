@@ -70,7 +70,7 @@ The thread does not go back by itself.
 
 ## How it works
 
-OpenCode picks a credential per provider and gives plugins no way to choose one per session. The plugin finds the default account's token and identifiers in each outgoing request and replaces them with the pinned account's (`swap.ts`), over HTTP and the WebSocket that OpenAI uses. `canReplace` in `rpc.ts` lists the providers that can mix subscriptions and API keys.
+OpenCode picks a credential per provider and gives plugins no way to choose one per session. The plugin finds the default account's token and identifiers in each outgoing request and replaces them with the pinned account's (`swap.ts`), over HTTP and the WebSocket that OpenAI uses. For every thread, pinned or not, it also sets the ChatGPT account header to match the token, because OpenCode keeps the old header after another OpenCode process on the machine switches the default. `canReplace` in `rpc.ts` lists the providers that can mix subscriptions and API keys.
 
 Pins are stored in the root session's metadata as `sessionAccount: { [integrationID]: credentialID }`, and their backups as `tallyBackupAccounts: { [integrationID]: credentialID[] }`. Other plugins read a session's account through the `session-account` RPC method `connection`; `overage-guard` and `opencode-claude-auth` do.
 

@@ -22,6 +22,7 @@ async function harness(integrationID: string) {
   }
   const connections = ["work", "home"].map((id) => ({ type: "credential", id, label: id, method: "key" }))
   const notices: unknown[] = []
+  const resolved: string[] = []
   const stop = await plugin.setup({
     session: {
       get: async ({ sessionID }: { sessionID: string }) => sessions[sessionID],
@@ -35,7 +36,10 @@ async function harness(integrationID: string) {
       get: async () => ({ data: { id: integrationID, name: "Acme", connections } }),
       connection: {
         active: async () => connections[0],
-        resolve: async ({ id }: { id: string }) => ({ type: "key", key: `key-${id}` }),
+        resolve: async ({ id }: { id: string }) => {
+          resolved.push(id)
+          return { type: "key", key: `key-${id}`, metadata: { accountID: `account-${id}` } }
+        },
       },
     },
     provider: { get: async () => ({ data: { id: "acme-models", integrationID } }) },
@@ -43,7 +47,7 @@ async function harness(integrationID: string) {
     tool: { transform: async () => {} },
   } as never)
   stops.push(stop as () => unknown)
-  return { hooks, sessions, connections, notices }
+  return { hooks, sessions, connections, notices, resolved }
 }
 
 test("requests refused together all retry on the default account, with one notice", async () => {
@@ -69,6 +73,35 @@ test("requests refused together all retry on the default account, with one notic
   // The default account running out is an ordinary failure.
   expect(await send("one")).toBe("key-work")
   expect(await refuse("one")).toEqual({ retry: false })
+})
+
+test("matches the account header to the token after another OpenCode process switches the default", async () => {
+  const { hooks, sessions, connections, notices, resolved } = await harness("acme")
+  sessions.loose = { id: "loose" }
+  // OpenCode read the token for this request, but kept the header it loaded the location with.
+  const send = async (sessionID: string, token: string, account: string) => {
+    const headers = { "x-api-key": `key-${token}`, "chatgpt-account-id": `account-${account}` }
+    const scope = { sessionID, kind: "primary", model: { providerID: "acme-models" } }
+    const http = { ...scope, request: new Request("https://api.test", { headers }) }
+    await hooks.get("http.request")!(http)
+    const socket = { ...scope, url: "wss://api.test", headers }
+    await hooks.get("experimental.ws.handshake")!(socket)
+    const sent = [http.request.headers.get("x-api-key"), http.request.headers.get("chatgpt-account-id")]
+    expect(Object.values(socket.headers)).toEqual(sent as string[])
+    return sent
+  }
+  connections.reverse()
+  expect(await send("loose", "home", "work")).toEqual(["key-home", "account-home"])
+  expect(await send("one", "home", "work")).toEqual(["key-home", "account-home"])
+
+  // The account the header names doesn't have to be readable, or saved any more.
+  resolved.length = 0
+  await send("loose", "home", "work")
+  expect(resolved).not.toContain("work")
+
+  // The default changed after OpenCode built the request.
+  expect(await send("one", "work", "work")).toEqual(["key-home", "account-home"])
+  expect(notices).toHaveLength(0)
 })
 
 test("reports usage for the login that sent the request, without holding up the response", async () => {
