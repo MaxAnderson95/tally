@@ -7,7 +7,7 @@ description: Use when querying or checking API subscription usage, AI subscripti
 
 Tally shows what is left of the AI subscriptions signed in to OpenCode and which account each machine uses. Every machine runs its own server, and linked servers answer for each other, so ask the local one.
 
-If this OpenCode has Tally's plugin, use its tools instead of a shell: `tally_status`, `tally_switch_account` and `tally_api`.
+If this OpenCode has Tally's plugin, use its tools instead of a shell: `tally_usage` for accounts and what is left, `tally_set_default_account` to switch a machine, `tally_list_pins`, `tally_pin_threads` and `tally_unpin_threads` for single threads, and `tally_api` for the rest.
 
 ## Rules
 
