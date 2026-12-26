@@ -6,11 +6,12 @@ import Testing
 @MainActor
 struct ConnectionTests {
     @Test func keepsTheLastStateWhenTheStreamDropsAndReconnects() async throws {
-        let streams = Mutex<[Exchange]>([])
+        let streams = Mutex<[Held]>([])
         let harness = try Harness { request, exchange in
             if request.path == "session" { return exchange.respond(200, session()) }
             exchange.open()
-            streams.withLock { $0.append(exchange) }
+            let held = Held(exchange: exchange)
+            streams.withLock { $0.append(held) }
         }
         defer { harness.cleanUp() }
         let tally = harness.tally()
@@ -19,15 +20,15 @@ struct ConnectionTests {
 
         #expect(await eventually { streams.withLock { $0.count } == 1 })
         #expect(tally.connection == .connecting)
-        streams.withLock { $0[0].event(state(at: 1)) }
+        streams.withLock { $0[0].exchange.event(state(at: 1)) }
         #expect(await eventually { tally.connection == .live })
         #expect(tally.state?.pins == ["second-1"])
         #expect(tally.canChange)
-        streams.withLock { $0[0].event(state(at: 2)) }
+        streams.withLock { $0[0].exchange.event(state(at: 2)) }
         #expect(await eventually { tally.state?.pins == ["second-2"] })
 
         harness.server.answer { _, exchange in exchange.fail(.cannotConnectToHost) }
-        streams.withLock { $0[0].fail(.networkConnectionLost) }
+        streams.withLock { $0[0].exchange.fail(.networkConnectionLost) }
         #expect(await eventually { if case .lost(let error) = tally.connection { error.code == .unreachable } else { false } })
         #expect(tally.state?.pins == ["second-2"])
         #expect(!tally.canChange)

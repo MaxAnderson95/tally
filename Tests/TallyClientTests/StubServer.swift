@@ -81,6 +81,11 @@ final class Exchange: URLProtocol, @unchecked Sendable {
     func fail(_ code: URLError.Code) { client?.urlProtocol(self, didFailWithError: URLError(code)) }
 }
 
+/// Lets a test keep an exchange in a mutex. Swift 6.3 refuses to store the exchange itself.
+struct Held: @unchecked Sendable {
+    let exchange: Exchange
+}
+
 /// Tokens in memory. Tests must not touch the Keychain.
 final class MemoryTokens: TokenStore {
     private let tokens = Mutex<[URL: String]>([:])
