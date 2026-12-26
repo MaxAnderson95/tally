@@ -17,7 +17,7 @@ import {
   type SetInput,
 } from "./rpc.ts"
 import { keepFresh } from "./refresh.ts"
-import { carries, swapCredential, type Target } from "./swap.ts"
+import { carries, swapCredential, type Credential, type Target } from "./swap.ts"
 import { createTally, TallyError, type ObservedWindow } from "./tally.ts"
 import { activate, addTools } from "./tools.ts"
 import { createReporter, readFrame, readHeaders, REPORTS_USAGE } from "./usage.ts"
@@ -30,7 +30,7 @@ interface Sent {
   /** The account the request was rewritten for. Unset when it went out with the default account. */
   pinned?: CredentialConnection
   /** The login whose token the request carries, when that is known. */
-  loginID: Promise<string | undefined>
+  loginID?: string
 }
 
 // Host error types that mean the account itself was refused, as opposed to the request or the service.
@@ -84,41 +84,29 @@ const setup: Setup = async (ctx) => {
   const isSideRequest = (kind: string) => kind === "title" || kind === "generate"
   const sentKey = (sessionID: string, kind: string) => (isSideRequest(kind) ? `${sessionID}/${kind}` : sessionID)
 
-  /**
-   * The default login, if the request carries its token. Read when the request is sent, because the default can change
-   * before the response arrives. Nothing awaits it on the request's path.
-   */
-  const defaultLogin = async (integrationID: string, target: Target) => {
-    try {
-      const active = await ctx.integration.connection.active(integrationID)
-      if (active?.type !== "credential") return undefined
-      const credential = await ctx.integration.connection.resolve(active)
-      return credential && carries(target, credential) ? active.id : undefined
-    } catch {
-      return undefined
-    }
-  }
-
-  /** The request rewritten for the thread's pinned account, or undefined when it should go out unchanged. */
+  /** The request rewritten for the account it should use, or undefined when it should go out unchanged. */
   const authenticate = async (scope: RequestScope, target: Target) => {
     const key = sentKey(scope.sessionID, scope.kind)
     sent.delete(key)
     const { data: provider } = await ctx.provider.get({ providerID: scope.model.providerID })
     const integrationID = provider.integrationID ?? scope.model.providerID
     const pinned = await accounts.pinned(scope.sessionID, integrationID)
+    const active = await accounts.active(integrationID)
     if (pinned) {
-      const active = await ctx.integration.connection.active(integrationID)
-      const from = active && (await ctx.integration.connection.resolve(active))
-      const swapped = swapCredential(target, from, pinned.credential)
+      const swap = (from?: Credential) => swapCredential(target, from, pinned.credential)
+      // The default can change after OpenCode built the request, which then carries another saved account's token.
+      const swapped =
+        swap(active?.credential) ?? (await accounts.saved(integrationID)).map(swap).find((result) => result !== undefined)
       if (swapped) {
-        sent.set(key, { integrationID, pinned: pinned.connection, loginID: Promise.resolve(pinned.connection.id) })
+        sent.set(key, { integrationID, pinned: pinned.connection, loginID: pinned.connection.id })
         return swapped
       }
       await accounts.fallBack(scope.sessionID, integrationID, pinned.connection, "can't be used for this request")
     }
+    const isDefault = !!active && carries(target, active.credential)
     if (REPORTS_USAGE.has(integrationID))
-      sent.set(key, { integrationID, loginID: defaultLogin(integrationID, target) })
-    return undefined
+      sent.set(key, { integrationID, loginID: isDefault ? active.connection.id : undefined })
+    return isDefault ? swapCredential(target, active.credential, active.credential) : undefined
   }
 
   /** Whether a refused request should be sent again because its thread has moved off the account that refused it. */
@@ -129,7 +117,8 @@ const setup: Setup = async (ctx) => {
 
   const observe = (scope: RequestScope, windows: ObservedWindow[]) => {
     if (!windows.length) return
-    void sent.get(sentKey(scope.sessionID, scope.kind))?.loginID.then((loginID) => loginID && report(loginID, windows))
+    const loginID = sent.get(sentKey(scope.sessionID, scope.kind))?.loginID
+    if (loginID) report(loginID, windows)
   }
 
   await ctx.session.hook("http.request", async (evt) => {
