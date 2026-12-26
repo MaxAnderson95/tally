@@ -166,6 +166,11 @@ public final class Tally {
         try await change("POST", "machines", machine, "active", body: ["loginId": login])
     }
 
+    /// Sets a machine's name and icon in every client. An empty name goes back to the default one.
+    public func setProfile(name: String, icon: MachineIcon, of machine: Machine.ID) async throws {
+        try await change("PUT", "machines", machine, "profile", body: ["name": name, "icon": icon.rawValue])
+    }
+
     public func setFailover(_ settings: FailoverSettings, for integration: Integration, on machine: Machine.ID) async throws {
         try await change("PUT", "machines", machine, "failover", integration.rawValue, body: settings)
     }
@@ -187,6 +192,13 @@ public final class Tally {
     /// What a machine's OpenCode recorded over 30 days.
     public func activity(on machine: Machine.ID) async throws -> Activity {
         try await api().send("GET", "machines", machine, "activity")
+    }
+
+    /// The threads on a machine that are pinned to a login, archived ones included.
+    public func threadPins(on machine: Machine.ID) async throws -> [ThreadPin] {
+        struct Pins: Decodable { let pins: [ThreadPin] }
+        let answer: Pins = try await api().send("GET", "machines", machine, "thread-pins")
+        return answer.pins
     }
 
     // MARK: Warm-ups

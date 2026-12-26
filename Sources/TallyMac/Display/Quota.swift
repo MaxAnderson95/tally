@@ -14,6 +14,8 @@ struct WindowReading: Identifiable, Equatable {
     let runsOut: Date?
     let level: Level
     let time: String
+    /// When the window resets, for one whose `time` is about running out.
+    let resetTime: String?
     let percent: String
 
     var id: QuotaWindow.ID { window.id }
@@ -33,6 +35,7 @@ struct WindowReading: Identifiable, Equatable {
         } else {
             "Reset unknown"
         }
+        resetTime = runsOut == nil ? nil : window.resetsAt.map { "resets in \(span(from: now, to: $0))" } ?? "Reset unknown"
         percent = switch left {
         case nil: "?"
         case let left? where left > 0 && left < 1: "<1%"
@@ -45,10 +48,6 @@ struct WindowReading: Identifiable, Equatable {
 struct Quota: Equatable {
     let windows: [WindowReading]
     let overview: [WindowReading]
-    /// The window that stops work first.
-    let limiting: WindowReading?
-    /// The lowest window, when that is another one.
-    let second: WindowReading?
     /// The lowest percentage left, or nil when none is known.
     let floor: Double?
     let hasForecast: Bool
@@ -56,17 +55,11 @@ struct Quota: Equatable {
     /// Whether every overview window has a current reading.
     let reliable: Bool
 
-    var summary: [WindowReading] { [limiting, second].compactMap(\.self) }
-
     init(_ subscription: Subscription, now: Date) {
         windows = (subscription.usage?.windows ?? []).map { WindowReading($0, now: now) }
         overview = windows.filter { $0.window.overview || $0.runsOut != nil }
         let lowest = overview.filter { $0.left != nil }.min { $0.left! < $1.left! }
         let first = overview.filter { $0.runsOut != nil }.min { $0.runsOut! < $1.runsOut! }
-        let exhausted = overview.filter { $0.left == 0 }
-            .max { $0.window.resetsAt ?? .distantFuture < $1.window.resetsAt ?? .distantFuture }
-        limiting = exhausted ?? first ?? lowest ?? overview.first
-        second = exhausted != nil || lowest == limiting ? nil : lowest
         floor = lowest?.left
         hasForecast = first != nil
         urgent = floor.map { $0 <= 10 } == true || first.map { $0.runsOut!.timeIntervalSince(now) <= 5 * 3600 } == true
@@ -82,6 +75,25 @@ enum Issue: String {
     var needsAttention: Bool { self != .stale }
     /// The words after a window's name.
     var inline: String { rawValue.prefix(1).lowercased() + rawValue.dropFirst() }
+}
+
+/// Whether anything uses an account, in the words of its tag.
+enum AccountUse: Equatable {
+    /// A machine's active account.
+    case active
+    /// Active nowhere, with this many threads pinned to it.
+    case pinned(Int)
+    case idle
+
+    init(isActive: Bool, pinnedThreads: Int) { self = isActive ? .active : pinnedThreads > 0 ? .pinned(pinnedThreads) : .idle }
+
+    var text: String {
+        switch self {
+        case .active: "In use"
+        case .pinned(let count): "\(count.formatted()) pinned \(count == 1 ? "thread" : "threads")"
+        case .idle: "Not in use"
+        }
+    }
 }
 
 /// A login on a machine, with what is known about its account.
@@ -155,13 +167,15 @@ struct Slot: Identifiable, Equatable {
     /// Why the current reading cannot be trusted.
     var issue: Issue? { current.flatMap { $0.login.needsSignIn ? .signedOut : $0.subscription.issue } }
 
-    /// The switch worth offering in the row itself: only when the current account is nearly out and another clearly is not.
-    var urgentSwitch: Candidate? {
-        guard let current, let best, issue == nil, current.quota.urgent, !best.quota.urgent else { return nil }
-        let better = best.tier.rawValue < current.tier.rawValue
+    /// Whether to press for a switch: only when the current account is nearly out and another clearly is not.
+    var isUrgent: Bool {
+        guard let current, let best, issue == nil, current.quota.urgent, !best.quota.urgent else { return false }
+        return best.tier.rawValue < current.tier.rawValue
             || best.tier == current.tier && best.quota.floor ?? -1 > current.quota.floor ?? -1
-        return better ? best : nil
     }
+
+    /// What the slot is for, such as "Claude on Laptop".
+    var title: String { "\(integration.connection(current?.subscription.kind)) on \(machine.name)" }
 }
 
 /// What the menu bar shows for a pinned account.
@@ -193,6 +207,8 @@ struct PinFigures: Equatable {
 
 extension Subscription {
     var isKey: Bool { kind == .apiKey }
+    /// Whether its first reading is still on the way.
+    var isLoading: Bool { !isKey && reading.observedAt == nil && reading.error == nil && usage?.windows.isEmpty != false }
     /// Why the reading cannot be trusted.
     var issue: Issue? { reading.error != nil ? .failed : reading.stale ? .stale : nil }
 }
@@ -205,6 +221,12 @@ extension Machine {
 extension TallyState {
     func subscription(_ id: Subscription.ID) -> Subscription? { subscriptions.first { $0.id == id } }
     func machine(_ id: Machine.ID) -> Machine? { machines.first { $0.id == id } }
+
+    /// The accounts the menu bar shows, in order. None until the first of them has something to show.
+    var menuBarPins: [Subscription] {
+        let pinned = pins.compactMap(subscription)
+        return pinned.allSatisfy(\.isLoading) ? [] : pinned
+    }
 
     /// Every login of a subscription, with its machine.
     func logins(of id: Subscription.ID) -> [(machine: Machine, login: Login)] {

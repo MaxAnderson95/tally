@@ -10,6 +10,10 @@ import Testing
 struct Demo {
     typealias Object = [String: Any]
     var json: Object
+    /// The threads pinned on each machine. A machine that is missing here gives an answer that cannot be read.
+    var threadPins: [Machine.ID: [Object]] = [
+        "machine_laptop": [false, false, true].map { ["loginId": "cred_side_laptop", "archived": $0] }, "machine_devbox": [],
+    ]
 
     init() throws {
         let file = try #require(Bundle.module.url(forResource: "demo", withExtension: "json", subdirectory: "Fixtures"))
@@ -48,6 +52,9 @@ struct Demo {
     /// The recorded answer to a request. Every command answers with the state as it is.
     fileprivate func answer(to path: String) -> Data {
         if path.hasSuffix("/activity") { return data(of: (json["activity"] as! Object)[path.split(separator: "/").dropLast().last.map(String.init)!]!) }
+        if path.hasSuffix("/thread-pins") {
+            return data(of: threadPins[path.split(separator: "/").dropLast().last.map(String.init)!].map { ["pins": $0] } ?? [:])
+        }
         if path.hasSuffix("/pairing-codes") { return Data(#"{"code":"KQ7M-X4TD","expiresAt":"2026-12-25T23:45:00Z"}"#.utf8) }
         let part = ["/clients": "clients", "/reset-credits": "credits", "/models": "models"].first { path.hasSuffix($0.key) }?.value
         return data(of: json[part ?? "state"]!)
@@ -57,8 +64,8 @@ struct Demo {
 }
 
 extension TallyState {
-    init(machines: [Machine], subscriptions: [Subscription]) {
-        self.init(generatedAt: .distantPast, machineId: "mac", machines: machines, subscriptions: subscriptions, pins: [])
+    init(machines: [Machine], subscriptions: [Subscription], pins: [Subscription.ID] = []) {
+        self.init(generatedAt: .distantPast, machineId: "mac", machines: machines, subscriptions: subscriptions, pins: pins)
     }
 }
 
@@ -216,8 +223,14 @@ final class Stage {
         await settle()
     }
 
+    private func control(_ label: String) -> AnyObject? {
+        elements().first { self.label(of: $0) == label && $0.isAccessibilityEnabled?() == true }
+    }
+
+    func canPress(_ label: String) -> Bool { control(label) != nil }
+
     func press(_ label: String) async {
-        guard let element = elements().first(where: { self.label(of: $0) == label && $0.isAccessibilityEnabled?() == true }) else {
+        guard let element = control(label) else {
             Issue.record("No “\(label)” to press in \(spoken)")
             return
         }

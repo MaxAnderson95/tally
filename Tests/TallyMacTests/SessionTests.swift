@@ -66,7 +66,51 @@ struct SessionTests {
             stage.tally.client = Client(id: "guest", name: "Guest", access: .read, createdAt: nil, machineId: nil)
             await stage.showPopover()
             #expect(stage.spoken.contains("Read-only"))
-            #expect(!stage.spoken.contains { $0.hasPrefix("Use ") })
+            await stage.press("Use another account for Claude on Laptop")
+            #expect(stage.spoken.contains("Read-only access"))
+            #expect(stage.spoken.contains("Use Work on Laptop") && !stage.canPress("Use Work on Laptop"))
+        }
+    }
+
+    @Test func aRowOpensItsAccountAndItsButtonTheOthers() async throws {
+        for surface in [Navigator.Surface.popover, .settings] {
+            try await on(Demo()) { stage in
+                let navigator = surface == .popover ? stage.popover : stage.settings
+                stage.settings.pane = .accounts
+                if surface == .popover { await stage.showPopover() } else { await stage.showSettings() }
+                let row = try #require(stage.spoken.first { $0.hasPrefix("Personal, In use, Claude") })
+                await stage.press(row)
+                let personal = stage.session.state?.machine(laptop)?.logins.first { $0.id == "cred_personal_laptop" }
+                #expect(navigator.path == [.account(try #require(personal).subscriptionId)])
+                navigator.back()
+                await stage.settle()
+                await stage.press("Use another account for Claude on Laptop")
+                #expect(navigator.path == [.chooser(.init(machine: laptop, integration: .anthropic))])
+                navigator.back()
+                await stage.settle()
+                // Go is the only OpenCode Go login on Laptop.
+                #expect(!stage.spoken.contains("Use another account for OpenCode Go on Laptop"))
+            }
+        }
+    }
+
+    @Test func idleAccountsSayHowManyThreadsUseThem() async throws {
+        let work = ["loginId": "cred_work_laptop", "archived": false] as Demo.Object
+        var demo = try Demo()
+        demo.threadPins[laptop]?.append(work)
+        try await on(demo) { stage in
+            await stage.showPopover()
+            await stage.wait("the pins") { stage.spoken.contains { $0.hasPrefix("Side project, 2 pinned threads, Claude") } }
+            // Work is active on Devbox, so only Laptop's list mentions the thread there.
+            #expect(stage.spoken.contains { $0.hasPrefix("Work, In use, Claude") })
+            stage.popover.open(.chooser(.init(machine: laptop, integration: .anthropic)))
+            await stage.settle()
+            #expect(stage.spoken.contains { $0.hasPrefix("Work, 1 pinned thread") })
+        }
+        demo.threadPins = [:]
+        try await on(demo) { stage in
+            await stage.showPopover()
+            #expect(stage.spoken.contains { $0.hasPrefix("Side project, Not in use, Claude") })
         }
     }
 

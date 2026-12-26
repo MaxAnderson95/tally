@@ -2,37 +2,28 @@ import AppKit
 import SwiftUI
 import TallyClient
 
-/// The menu bar items, the popover below them and the settings window.
+/// The menu bar item, the popover below it and the settings window.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     private let model = AppModel()
-    private var tallyItem: NSStatusItem!
-    private var pins: [Pin] = []
+    private var item: NSStatusItem!
+    private let label = MenuBarHostingView(rootView: MenuBarLabel(state: nil, now: .now))
     private let popover = NSPopover()
     private var popoverNavigator = Navigator(.popover)
     private let settingsNavigator = Navigator(.settings)
     private var settingsWindow: NSWindow?
     private var monitors: [Any] = []
 
-    private struct Pin {
-        let id: Subscription.ID
-        let item: NSStatusItem
-        let view: NSHostingView<PinContent>
-    }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.mainMenu = mainMenu()
-        tallyItem = addItem(length: 26)
-        tallyItem.button?.image = NSImage(data: Data(Theme.menuGlyph.utf8))
-        tallyItem.button?.image?.isTemplate = true
-        tallyItem.button?.setAccessibilityLabel("Tally")
+        addItem()
         popover.behavior = .transient
         popover.animates = false
         popover.hasFullSizeContent = true
         popover.delegate = self
         model.start()
         Task { [weak self, model] in
-            for await (state, now) in Observations({ (model.session.state, model.session.now) }) { self?.showPins(state, now: now) }
+            for await (state, now) in Observations({ (model.session.state, model.session.now) }) { self?.updateItem(state, now: now) }
         }
         Task { [weak self, model] in
             for await appearance in Observations({ model.appearance }) {
@@ -42,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
     }
 
-    /// macOS or a menu bar manager can hide Tally's items. Opening the app again still leads somewhere.
+    /// macOS or a menu bar manager can hide Tally's item. Opening the app again still leads somewhere.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         showSettings(.accounts)
         return false
@@ -50,42 +41,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     // MARK: Menu bar
 
-    private func addItem(length: CGFloat) -> NSStatusItem {
-        let item = NSStatusBar.system.statusItem(withLength: length)
-        item.button?.target = self
-        item.button?.action = #selector(clicked)
-        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        return item
+    private func addItem() {
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        // The name macOS gave the only item of earlier versions, so an update keeps its place.
+        item.autosaveName = "Item-0"
+        updateItem(nil, now: .now)
+        guard let button = item.button else { return }
+        button.target = self
+        button.action = #selector(clicked)
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        // The menu bar gives a new button its height only later.
+        label.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(label)
+        NSLayoutConstraint.activate([label.leadingAnchor.constraint(equalTo: button.leadingAnchor), label.centerYAnchor.constraint(equalTo: button.centerYAnchor)])
     }
 
-    private func showPins(_ state: TallyState?, now: Date) {
-        guard let state else { return }
-        let shown = state.pins.filter { state.subscription($0) != nil }
-        if shown != pins.map(\.id) {
-            for pin in pins { NSStatusBar.system.removeStatusItem(pin.item) }
-            // macOS puts each new item to the left of the last one.
-            pins = shown.reversed().map { id in
-                let item = addItem(length: NSStatusItem.variableLength)
-                let view = PinHostingView(rootView: PinContent(session: model.session, id: id))
-                view.translatesAutoresizingMaskIntoConstraints = false
-                if let button = item.button {
-                    // The menu bar gives a new button its height only later.
-                    button.addSubview(view)
-                    NSLayoutConstraint.activate([view.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-                                                 view.centerYAnchor.constraint(equalTo: button.centerYAnchor)])
-                }
-                return Pin(id: id, item: item, view: view)
-            }.reversed()
-        }
-        for pin in pins {
-            guard let button = pin.item.button, let subscription = state.subscription(pin.id) else { continue }
-            let description = state.pinDescription(subscription, now: now)
-            if button.toolTip != description {
-                button.toolTip = description
-                button.setAccessibilityLabel(description)
-            }
-            let width = pin.view.fittingSize.width
-            if pin.item.length != width { pin.item.length = width }
+    private func updateItem(_ state: TallyState?, now: Date) {
+        label.rootView = MenuBarLabel(state: state, now: now)
+        let width = label.fittingSize.width
+        if item.length != width { item.length = width }
+        let description = state?.menuBarDescription(now: now) ?? "Tally"
+        if let button = item.button, button.toolTip != description {
+            button.toolTip = description
+            button.setAccessibilityLabel(description)
         }
     }
 
@@ -95,8 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             contextMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 5), in: button)
             return
         }
-        let pin = pins.first { $0.item.button === button }
-        togglePopover(from: button, route: pin.map { .account($0.id) })
+        togglePopover(from: button)
     }
 
     private func contextMenu() -> NSMenu {
@@ -115,13 +92,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     // MARK: Popover
 
-    private func togglePopover(from button: NSStatusBarButton, route: Navigator.Route?) {
-        let wasHere = popover.isShown && popover.contentViewController?.representedObject as? NSStatusBarButton === button
-        popover.close()
-        if wasHere { return }
+    private func togglePopover(from button: NSStatusBarButton) {
+        if popover.isShown { return popover.close() }
         let height = (button.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? Theme.popover.height
         popoverNavigator = Navigator(.popover)
-        if let route { popoverNavigator.open(route) }
         let content = NSHostingController(rootView: PopoverContent(model: model, navigator: popoverNavigator, actions: .init(
             showSettings: { [weak self] in self?.showSettings($0) },
             installUpdate: { [weak self] in
@@ -133,7 +107,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // A popover takes its size from its content, not from its own `contentSize`.
         let size = NSSize(width: Theme.popover.width, height: min(Theme.popover.height, height - 24))
         content.preferredContentSize = size
-        content.representedObject = button
         popover.contentViewController = content
         model.session.tick()
         NSApplication.shared.activate(ignoringOtherApps: true)
@@ -241,18 +214,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 }
 
 /// Lets the status item's own button take the clicks, so it highlights like any other.
-private final class PinHostingView: NSHostingView<PinContent> {
+private final class MenuBarHostingView: NSHostingView<MenuBarLabel> {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-
-private struct PinContent: View {
-    let session: Session
-    let id: Subscription.ID
-    var body: some View {
-        if let state = session.state, let subscription = state.subscription(id), let artwork = state.artwork(of: id) {
-            PinView(subscription: subscription, artwork: artwork, now: session.now)
-        }
-    }
 }
 
 private struct PopoverContent: View {

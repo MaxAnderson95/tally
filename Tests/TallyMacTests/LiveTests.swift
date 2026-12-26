@@ -29,6 +29,7 @@ struct LiveTests {
         try await live { stage in
             await stage.showPopover()
             #expect(active(stage, on: devbox) == "Work")
+            await stage.press("Use another account for Claude on Devbox")
             await stage.press("Use Personal on Devbox")
             await stage.wait("the switch") { active(stage, on: devbox) == "Personal" && stage.session.notice != nil }
             #expect(stage.session.notice?.message == "Devbox switched to Personal")
@@ -177,6 +178,31 @@ struct LiveTests {
             stage.settings.pane = .activity
             await stage.showSettings()
             await stage.wait("activity") { stage.spoken.contains { $0.hasPrefix("Total tokens") && $0 != "Total tokens: 0" } }
+        }
+    }
+
+    @Test func renamesMachines() async throws {
+        try await live { stage in
+            stage.settings.pane = .machines
+            // Devbox is linked, so its new name has to travel.
+            for (id, original, icon) in [(devbox, "Devbox", MachineIcon.cloud), (laptop, "Laptop", .workstation)] {
+                await stage.showSettings(size: CGSize(width: 840, height: 1200))
+                await stage.press("Edit the name and icon of \(original)")
+                #expect(stage.settings.dialog == .profile(id))
+                await stage.showDialog(.profile(id))
+                await stage.type("Friendly \(original)", into: "Name")
+                await stage.press(try #require(MachineIcon.choices.first { $0.icon == icon }).name)
+                await stage.press("Save")
+                await stage.wait("the new name") { stage.session.state?.machine(id)?.name == "Friendly \(original)" && stage.settings.dialog == nil }
+                #expect(stage.session.state?.machine(id)?.icon == icon)
+                await stage.showSettings(size: CGSize(width: 840, height: 1200))
+                #expect(stage.spoken.contains { $0.hasPrefix("\(original) / ") })
+
+                await stage.showDialog(.profile(id))
+                await stage.type("", into: "Name")
+                await stage.press("Save")
+                await stage.wait("the default name") { stage.session.state?.machine(id)?.name == original }
+            }
         }
     }
 

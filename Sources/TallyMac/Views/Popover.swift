@@ -88,9 +88,10 @@ struct RouteTitle: View {
         switch route {
         case .chooser(let id):
             if let machine = state.machine(id.machine) {
-                let active = machine.logins.first { $0.active && $0.integration == id.integration }
-                Name("\(id.integration.connection(active.flatMap { state.subscription($0.subscriptionId)?.kind })) on \(machine.name)", Theme.heading)
-                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Use another account").face(Theme.subheading).accessibilityAddTraits(.isHeader)
+                    Name(Slot(machine, id.integration, in: state, now: state.generatedAt).title, Theme.small, Theme.secondary)
+                }
             }
         case .account(let id):
             if let subscription = state.subscription(id) {

@@ -27,8 +27,14 @@ struct Accounts: View {
             }
         }
         .onChange(of: navigator.path) { _, path in if path.isEmpty { focused = navigator.origin } }
+        .task(id: "\(readable) \(session.isLost) \(session.refreshes)") {
+            if !session.isLost { await session.followThreadPins(on: readable) }
+        }
         .onChange(of: isMissing, initial: true) { _, isMissing in if isMissing { navigator.path = [] } }
     }
+
+    /// The machines that can say which threads are pinned.
+    private var readable: [Machine.ID] { state.machines.filter { !$0.isOffline }.map(\.id) }
 
     /// The open account or machine is gone from the state.
     private var isMissing: Bool {
@@ -45,7 +51,7 @@ struct Accounts: View {
             ForEach(state.machines) { machine in
                 Panel {
                     HStack(spacing: 8) {
-                        Image(systemName: Theme.Symbol.machine(machine)).font(.system(size: 14, weight: .medium)).frame(width: 20).accessibilityHidden(true)
+                        Image(systemName: Theme.Symbol.machine(machine.icon)).font(.system(size: 14, weight: .medium)).frame(width: 20).accessibilityHidden(true)
                         Name(machine.name)
                         Spacer(minLength: 8)
                         if machine.isOffline { Text("Offline").face(Theme.small, Theme.secondary) }
@@ -69,12 +75,14 @@ struct Accounts: View {
             let others = state.others
             if !others.isEmpty {
                 Titled("Other accounts", count: others.count) {
-                    Panel {
+                    Panel(isQuiet: true) {
                         ForEach(others) { subscription in
                             if subscription.id != others.first?.id { Hairline() }
-                            let source = subscription.source(state.logins(of: subscription.id).map(\.login))
+                            let logins = state.logins(of: subscription.id)
+                            let source = subscription.source(logins.map(\.login))
+                            let pinned = logins.reduce(0) { $0 + session.pinnedThreads(to: $1.login, on: $1.machine) }
                             AccountRow(subscription: subscription, label: subscription.name, caption: subscription.caption(label: subscription.name, source: source),
-                                       quota: Quota(subscription, now: session.now), issue: subscription.issue, minHeight: 46) {
+                                       use: .init(isActive: false, pinnedThreads: pinned), quota: Quota(subscription, now: session.now), issue: subscription.issue, minHeight: 46) {
                                 navigator.open(.account(subscription.id), from: .other(subscription.id))
                             }
                             .focused($focused, equals: .other(subscription.id)).accessibilityHint("Opens the account")
@@ -89,15 +97,13 @@ struct Accounts: View {
     @ViewBuilder private func row(_ slot: Slot) -> some View {
         if let current = slot.current {
             let subscription = current.subscription
-            let offer = session.tally.canChange ? slot.urgentSwitch.map { (candidate: $0, machine: slot.machine) } : nil
             AccountRow(subscription: subscription, login: slot.integration, label: current.login.label,
                        caption: subscription.caption(label: current.login.label, source: slot.integration.connection(subscription.kind)),
-                       quota: current.quota, issue: slot.issue, offer: offer, occupant: current.login.id) {
-                // The popover answers "what else could this machine use"; settings are about the account.
-                navigator.open(navigator.surface == .popover ? .chooser(slot.id) : .account(subscription.id), from: .slot(slot.id))
+                       use: .active, quota: current.quota, issue: slot.issue, another: slot.alternatives.isEmpty ? nil : AnotherButton(slot: slot, focused: $focused),
+                       occupant: current.login.id) {
+                navigator.open(.account(subscription.id), from: .slot(slot.id))
             }
-            .focused($focused, equals: .slot(slot.id))
-            .accessibilityHint(navigator.surface == .popover ? "Shows other accounts for \(slot.machine.name)" : "Opens the account")
+            .focused($focused, equals: .slot(slot.id)).accessibilityHint("Opens the account")
         }
     }
 }
@@ -134,16 +140,16 @@ struct Chooser: View {
         let connection = login.integration.connection(subscription.kind)
         let isBest = candidate.id == slot.best?.id
         // Two kinds of OpenCode login share one list, so they always say which they are.
-        let status = login.active ? "In use"
-            : isBest ? login.integration == .openCode ? "Best available / \(connection)" : "Best available"
+        let status = isBest ? login.integration == .openCode ? "Best available / \(connection)" : "Best available"
             : subscription.isKey || login.integration == .openCode ? connection : subscription.plan ?? ""
+        let use = AccountUse(isActive: login.active, pinnedThreads: session.pinnedThreads(to: login, on: slot.machine))
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Button { navigator.open(.account(subscription.id)) } label: {
                     HStack(spacing: 8) {
                         Tile(subscription, login: login.integration, size: 32)
                         VStack(alignment: .leading, spacing: 1) {
-                            Name(login.label)
+                            NameLine(name: Name(login.label), use: use == .idle ? nil : use)
                             if !status.isEmpty { Text(status).face(Theme.small, Theme.secondary).fixedSize(horizontal: false, vertical: true) }
                         }
                         Spacer(minLength: 0)
@@ -161,7 +167,7 @@ struct Chooser: View {
             }
             if login.active, login.needsSignIn { Note("Sign in to OpenCode") }
             if !subscription.isKey {
-                let readings = login.active ? candidate.quota.overview : candidate.quota.summary
+                let readings = candidate.quota.windows
                 if readings.isEmpty {
                     if subscription.reading.error == nil { Note("No reading") }
                 } else {

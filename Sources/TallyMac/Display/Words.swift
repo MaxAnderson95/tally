@@ -43,10 +43,17 @@ extension Subscription {
     }
 }
 
+extension MachineIcon {
+    /// The icons a person can choose, with their names.
+    static let choices: [(icon: Self, name: String)] = [
+        (laptop, "Laptop"), (desktop, "Desktop"), (mini, "Mini PC"), (workstation, "Workstation"), (server, "Server"), (cloud, "Cloud"),
+    ]
+}
+
 extension Machine {
     var system: String { os == "darwin" ? "macOS" : os == "linux" ? "Linux" : os }
     var facts: String {
-        [system, version.isEmpty ? "" : "Tally \(version)", connection == .local ? "This server" : ""]
+        [name == defaultName ? "" : defaultName, system, version.isEmpty ? "" : "Tally \(version)", connection == .local ? "This server" : ""]
             .filter { !$0.isEmpty }.joined(separator: " / ")
     }
 }
@@ -138,7 +145,11 @@ extension TallyState {
         return "\(limit), try \(next.label)\(subscription(next.subscriptionId)?.isKey == true ? " (API)" : "")"
     }
 
-    /// Everything a menu bar pin stands for, for its tooltip and VoiceOver.
+    /// Everything the menu bar item stands for, for its tooltip and VoiceOver.
+    func menuBarDescription(now: Date) -> String {
+        (["Tally"] + menuBarPins.map { pinDescription($0, now: now) }).joined(separator: "\n\n")
+    }
+
     func pinDescription(_ subscription: Subscription, now: Date) -> String {
         let logins = logins(of: subscription.id)
         var lines = ["\(subscription.name), \(subscription.source(logins.map(\.login)))"]
@@ -151,7 +162,7 @@ extension TallyState {
             if let issue = subscription.issue { lines.append(issue.rawValue) }
         }
         let active = logins.filter(\.login.active).map(\.machine.name)
-        lines.append(active.isEmpty ? "Not active" : "Active on \(active.formatted(.list(type: .and)))")
+        lines.append(active.isEmpty ? "Not active" : "In use on \(active.formatted(.list(type: .and)))")
         return lines.joined(separator: "\n")
     }
 }

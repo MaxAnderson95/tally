@@ -41,7 +41,7 @@ struct MachinesPane: View {
     @ViewBuilder private func section(_ machine: Machine) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: Theme.Symbol.machine(machine)).font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.ink).frame(width: 24).accessibilityHidden(true)
+                Image(systemName: Theme.Symbol.machine(machine.icon)).font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.ink).frame(width: 24).accessibilityHidden(true)
                 Name(machine.name, Theme.heading).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 HStack(spacing: 5) {
@@ -53,9 +53,15 @@ struct MachinesPane: View {
             HStack(spacing: 8) {
                 Note(machine.isOffline ? "\(machine.facts). Last seen: \(machine.lastSeenAt.map { age(of: $0, now: session.now) } ?? "Never")" : machine.facts)
                 Spacer(minLength: 8)
-                if machine.connection != .local, !session.isReadOnly {
-                    Button("Unlink") { navigator.dialog = .unlink(machine.id) }.buttonStyle(.tally(.quiet)).disabled(session.isLocked).padding(.trailing, -8)
-                        .accessibilityLabel("Unlink \(machine.name)")
+                if !session.isReadOnly {
+                    HStack(spacing: 0) {
+                        Button("Edit") { navigator.dialog = .profile(machine.id) }.disabled(session.isLocked || machine.isOffline)
+                            .accessibilityLabel("Edit the name and icon of \(machine.name)")
+                        if machine.connection != .local {
+                            Button("Unlink") { navigator.dialog = .unlink(machine.id) }.disabled(session.isLocked).accessibilityLabel("Unlink \(machine.name)")
+                        }
+                    }
+                    .buttonStyle(.tally(.quiet)).fixedSize().padding(.trailing, -8)
                 }
             }
             .frame(minHeight: 24)
@@ -84,11 +90,13 @@ struct MachinesPane: View {
                     ForEach(clients) { client in
                         if client.id != clients.first?.id { Hairline() }
                         let isThis = client.id == session.tally.client?.id
-                        SettingRow(client.name + (isThis ? " (this app)" : ""),
+                        // A linked machine goes by the name it has now, not by the one it was linked with.
+                        let name = state.machines.first { $0.id == client.machineId }?.name ?? client.name
+                        SettingRow(name + (isThis ? " (this app)" : ""),
                                    note: client.access.name + (client.createdAt.map { " since \(exact($0))" } ?? "")) {
                             if !isThis {
-                                Button("Revoke") { navigator.dialog = .revoke(client.id, name: client.name) }.buttonStyle(.tally(.destructive)).disabled(session.isLocked)
-                                    .accessibilityLabel("Revoke access for \(client.name)")
+                                Button("Revoke") { navigator.dialog = .revoke(client.id, name: name) }.buttonStyle(.tally(.destructive)).disabled(session.isLocked)
+                                    .accessibilityLabel("Revoke access for \(name)")
                             } else if session.tally.server != .local {
                                 SignOutButton()
                             }

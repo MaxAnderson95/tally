@@ -158,6 +158,29 @@ struct Name: View {
     }
 }
 
+/// Says whether an account is in use, in a shape that also differs without color.
+struct UseTag: View {
+    let use: AccountUse
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Theme.tagRadius, style: .continuous)
+        HStack(spacing: 3) {
+            if let symbol { Image(systemName: symbol).font(.system(size: 9, weight: .bold)).accessibilityHidden(true) }
+            Text(use.text).font(Theme.smallStrong.font).monospacedDigit()
+        }
+        .foregroundStyle(use == .active ? Theme.sheet : use == .idle ? Theme.secondary : Theme.accent).fixedSize()
+        .padding(.horizontal, 6).padding(.vertical, 1)
+        .background(use == .active ? Theme.remaining : use == .idle ? .clear : Theme.wash, in: shape)
+        .overlay { if use == .idle { shape.strokeBorder(Theme.outline) } }
+    }
+    private var symbol: String? {
+        switch use {
+        case .active: Theme.Symbol.check
+        case .pinned: Theme.Symbol.pin
+        case .idle: nil
+        }
+    }
+}
+
 /// Text that wraps.
 struct Note: View {
     let text: String
@@ -190,15 +213,18 @@ struct Hairline: View {
     var body: some View { Theme.edge.frame(width: vertical ? 1 : nil, height: vertical ? nil : 1).accessibilityHidden(true) }
 }
 
-/// A group on its own sheet.
+/// A group on its own sheet, or only outlined when it matters less.
 struct Panel<Content: View>: View {
+    var isQuiet = false
     @ViewBuilder let content: Content
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Theme.panelRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading).clipShape(shape)
             .background {
-                shape.fill(Theme.sheet).shadow(color: Theme.shadow.opacity(0.06), radius: 1, y: 1).shadow(color: Theme.shadow.opacity(0.1), radius: 8, y: 6)
+                if !isQuiet {
+                    shape.fill(Theme.sheet).shadow(color: Theme.shadow.opacity(0.06), radius: 1, y: 1).shadow(color: Theme.shadow.opacity(0.1), radius: 8, y: 6)
+                }
             }
             .overlay(shape.strokeBorder(Theme.edge))
     }
@@ -282,7 +308,7 @@ struct Chevron: View {
 
 /// Buttons with a visible shape.
 struct TallyButtonStyle: ButtonStyle {
-    enum Kind { case plain, primary, destructive, quiet, offer }
+    enum Kind { case plain, primary, destructive, quiet }
     var kind = Kind.plain
     var fills = false
     func makeBody(configuration: Configuration) -> some View { Look(kind: kind, fills: fills, configuration: configuration) }
@@ -292,12 +318,11 @@ struct TallyButtonStyle: ButtonStyle {
         let fills: Bool
         let configuration: Configuration
         @Environment(\.isEnabled) private var isEnabled
-        @Environment(\.isWide) private var isWide
         @State private var hovers = false
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
             configuration.label.face(Theme.strong, foreground).lineLimit(1)
-                .padding(.horizontal, kind == .offer && !isWide ? 5 : kind == .quiet ? 8 : 12).frame(maxWidth: fills ? .infinity : nil, minHeight: Theme.controlHeight)
+                .padding(.horizontal, kind == .quiet ? 8 : 12).frame(maxWidth: fills ? .infinity : nil, minHeight: Theme.controlHeight)
                 .background(background, in: shape).overlay(shape.strokeBorder(border)).contentShape(shape)
                 .modifier(Pressable(isPressed: configuration.isPressed, radius: Theme.controlRadius)).onHover { hovers = $0 && isEnabled }
         }
@@ -306,7 +331,6 @@ struct TallyButtonStyle: ButtonStyle {
             return switch kind {
             case .primary: Theme.sheet
             case .destructive: Theme.warning
-            case .offer: Theme.accent
             case .quiet: hovers ? Theme.accent : Theme.secondary
             case .plain: hovers ? Theme.accent : Theme.ink
             }
@@ -314,7 +338,6 @@ struct TallyButtonStyle: ButtonStyle {
         private var background: Color {
             switch kind {
             case .primary: isEnabled ? hovers ? Theme.ink : Theme.accent : Theme.track
-            case .offer: hovers ? Theme.raised : Theme.wash
             case .quiet: hovers ? Theme.raised : .clear
             case .plain, .destructive: hovers || !isEnabled ? Theme.raised : Theme.sheet
             }
@@ -474,6 +497,25 @@ struct Segments<Value: Hashable & Identifiable>: View {
             configuration.label.face(Theme.strong, isSelected ? Theme.sheet : Theme.secondary).padding(.horizontal, 12).frame(height: 28)
                 .background(isSelected ? Theme.ink : .clear, in: RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous))
                 .contentShape(Rectangle()).modifier(Pressable(isPressed: configuration.isPressed, radius: Theme.controlRadius))
+        }
+    }
+}
+
+/// One of a few pictures to choose from.
+struct ChoiceStyle: ButtonStyle {
+    let isSelected: Bool
+    func makeBody(configuration: Configuration) -> some View { Look(isSelected: isSelected, configuration: configuration) }
+    private struct Look: View {
+        let isSelected: Bool
+        let configuration: ButtonStyleConfiguration
+        @State private var hovers = false
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: Theme.controlRadius, style: .continuous)
+            configuration.label.face(isSelected ? Theme.strong : Theme.body, isSelected ? Theme.accent : Theme.secondary)
+                .frame(maxWidth: .infinity).padding(.vertical, 10)
+                .background(isSelected ? Theme.wash : hovers ? Theme.raised : Theme.sheet, in: shape)
+                .overlay(shape.strokeBorder(isSelected ? Theme.accent : Theme.outline, lineWidth: isSelected ? 2 : 1)).contentShape(shape)
+                .modifier(Pressable(isPressed: configuration.isPressed, radius: Theme.controlRadius)).onHover { hovers = $0 }
         }
     }
 }
