@@ -91,7 +91,9 @@ test("sends nothing for a pinned thread when its account can't be used, and stil
       hooks.get("experimental.ws.handshake")!({ ...scope, url: "wss://api.test", headers }),
     ]).then((results) => results.map((result) => result.status === "rejected" && String(result.reason)))
   }
-  // The request carries no saved account's key, so it can't be rewritten.
+  const fetched = spyOn(globalThis, "fetch").mockRejectedValue(new Error("refused"))
+  stops.push(() => fetched.mockRestore())
+  // The request carries no saved account's key, so it can't be rewritten, and Tally doesn't answer.
   for (const error of await send("key-from-elsewhere")) expect(error).toContain("so it was not sent")
 
   broken.add("home").add("spare")

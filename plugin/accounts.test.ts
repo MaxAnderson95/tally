@@ -16,7 +16,7 @@ const home = { type: "credential", id: "cred_home", label: "Personal", method: "
 const api = { type: "credential", id: "cred_api", label: "API", method: "key" } as const
 
 /** Tally's state for the harness's accounts, with failover at 10% left. An account without `left` was never read. */
-function usage(accounts: Record<string, { left?: number; extra?: boolean | null }>): State {
+function usage(accounts: Record<string, { left?: number; extra?: boolean | null; key?: boolean }>): State {
   const state = fixture()
   const machine = state.machines.find(({ id }) => id === state.machineId)!
   const [login] = machine.logins
@@ -24,8 +24,9 @@ function usage(accounts: Record<string, { left?: number; extra?: boolean | null 
   const [window] = subscription!.usage!.windows
   machine.failover = [{ integration: "anthropic", thresholdPercent: 10 } as (typeof machine.failover)[number]]
   machine.logins = Object.keys(accounts).map((id) => ({ ...login!, id, subscriptionId: `sub_${id}` }))
-  state.subscriptions = Object.entries(accounts).map(([id, { left, extra = false }]) => ({
+  state.subscriptions = Object.entries(accounts).map(([id, { left, extra = false, key }]) => ({
     ...subscription!,
+    kind: key ? "api_key" : "subscription",
     id: `sub_${id}`,
     usage:
       left === undefined
@@ -171,12 +172,13 @@ describe("accounts", () => {
       if (!moved) expect(sessions.get("root")?.metadata).toEqual(metadata)
       return moved && (sessions.get("root")?.metadata as typeof metadata).sessionAccount.anthropic
     }
-    // Never read, as an API key always is.
+    // Never read.
     expect(await move({ cred_api: {}, cred_third: { left: 50 } })).toBe("cred_third")
     expect(await move({ cred_api: { left: 90, extra: true }, cred_third: { left: 50 } })).toBe("cred_third")
     expect(await move({ cred_api: { left: 90, extra: null }, cred_third: { left: 50 } })).toBe("cred_third")
+    expect(await move({ cred_api: { key: true }, cred_third: { left: 50, extra: true } })).toBe("cred_third")
     // The failover threshold counts as used up.
-    expect(await move({ cred_api: {}, cred_third: { left: 9 } })).toBe("cred_api")
+    expect(await move({ cred_api: { key: true }, cred_third: { left: 9 } })).toBe("cred_api")
     expect(await move({ cred_api: { left: 9 }, cred_third: { left: 9 } })).toBe(false)
     // An outage of the free one is no reason to pay.
     expect(await move({ cred_api: {}, cred_third: { left: 50 } }, ["cred_third"])).toBe(false)
@@ -207,6 +209,19 @@ describe("accounts", () => {
     integration.connections = [api, work, home]
     expect(await accounts.pinned("root", "openai")).toBeUndefined()
     expect(notices).toHaveLength(1)
+  })
+
+  test("keeps a pin whose backups don't fit the new default, instead of moving to it", async () => {
+    const { accounts, sessions, integration, notices } = harness({ id: "openai" })
+    integration.connections = [api, work, home]
+    const metadata = {
+      sessionAccount: { openai: "cred_home" },
+      tallyBackupAccounts: { openai: ["cred_work"] },
+    }
+    sessions.get("root")!.metadata = metadata
+    expect(await accounts.pinned("root", "openai")).toHaveProperty("problem")
+    expect(sessions.get("root")?.metadata).toEqual(metadata)
+    expect(notices).toHaveLength(0)
   })
 
   test("falls back through usable backups, each once, and then to the default", async () => {

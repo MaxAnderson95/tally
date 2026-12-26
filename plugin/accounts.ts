@@ -106,7 +106,10 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
   const resolve = (connection: CredentialConnection) =>
     ctx.integration.connection.resolve(connection).catch(() => undefined)
 
-  /** The backups Tally doesn't show as used up. Those that can or might cost money count only when no other is left. */
+  /**
+   * The backups Tally doesn't show as used up. Those that can or might bill beyond a plan count only when no other is
+   * left, and those without a plan, which bill every request, only after that.
+   */
   const withAllowance = async (integrationID: string, backups: CredentialConnection[]) => {
     const state = backups.length ? await tally.state(USAGE_TIMEOUT_MS).catch(() => undefined) : undefined
     const machine = state && thisMachine(state)
@@ -120,12 +123,12 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
       const found = subscription(backup)
       return !found || !usedUp(found, threshold)
     })
-    // API keys have no usage.
-    const free = usable.filter((backup) => {
+    const plans = usable.filter((backup) => subscription(backup)?.kind === "subscription")
+    const free = plans.filter((backup) => {
       const found = subscription(backup)
       return !!found?.usage && !billsBeyondPlan(found) && found.usage.extraUsage?.enabled !== null
     })
-    return free.length ? free : usable
+    return [free, plans].find((group) => group.length) ?? usable
   }
 
   const fallBack: Accounts["fallBack"] = async (sessionID, integrationID, pinned, reason) => {
@@ -141,7 +144,9 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
       backup = candidate
       break
     }
-    const stays = !backup && (isDefault || saved.length > 0)
+    // Counts backups that sign in differently from the default too, because the default can change back.
+    const hasBackups = listed.some((id) => id !== pinned.id && accounts.some((item) => item.id === id))
+    const stays = !backup && (isDefault || hasBackups)
     // Subagents share the pin and can fail together; only the first one reports it.
     const { rootID, pin, changed } = await write(sessionID, integrationID, (current) => {
       // Someone may have changed the backups since they were read.
@@ -173,7 +178,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
       if (active?.type === "credential" && active.id === id) return undefined
       return {
         connection: connection ?? ({ type: "credential", id, label: id, method: "key" } as const),
-        problem: `${describe(name, connection)} ${reason}, and no backup can take over now. This thread keeps its accounts. Try again later, or pin it to another account.`,
+        problem: `${describe(name, connection)} ${reason}, and no backup can take over now. This thread keeps its accounts. Try again later, pin it to another account, or return it to the default.`,
       }
     }
     if (!connection) return next("was removed")
