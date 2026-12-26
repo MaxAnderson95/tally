@@ -23,15 +23,12 @@ export interface Accounts {
   list(sessionID: string): Promise<{ id: string; name: string; accounts: CredentialConnection[]; pinned?: string }[]>
   /** Pins the thread without backups, or returns it to the default with `null`. Resolves to a sentence for the user. */
   set(sessionID: string, integrationID: string, credentialID: string | null): Promise<string>
-  /** The usable account a session is pinned to. An account that can't be used falls back first. */
+  /** The usable account a session is pinned to, after moving the thread past any that can't be used. */
   pinned(sessionID: string, integrationID: string): Promise<Pinned | undefined>
   /** The default account, when it is a saved one. */
   active(integrationID: string): Promise<Pinned | undefined>
-  /**
-   * Every saved account that can sign in, as first seen by this process. Identifiers saved with a login never change,
-   * but its token does: `fresh` reads the current ones.
-   */
-  saved(integrationID: string, options?: { fresh: boolean }): Promise<Credential[]>
+  /** The credentials of every saved account that can sign in. */
+  saved(integrationID: string): Promise<Credential[]>
   /**
    * Moves the thread to its next backup, or to the default account without one, unless it already left the pinned one,
    * and tells the user why. False when there is nothing to fall back to because the pinned account is also the default.
@@ -41,8 +38,6 @@ export interface Accounts {
 
 // Every location's plugin instance shares this process and can write the same session.
 let writes: Promise<unknown> = Promise.resolve()
-// Failures are kept too, so a signed-out account can't slow every request down with another attempt to refresh it.
-const seen = new Map<string, Promise<Credential | undefined>>()
 
 export function createAccounts(ctx: Context): Accounts {
   const root = async (sessionID: string) => {
@@ -121,6 +116,20 @@ export function createAccounts(ctx: Context): Accounts {
   const resolve = (connection: CredentialConnection) =>
     ctx.integration.connection.resolve(connection).catch(() => undefined)
 
+  const pinned: Accounts["pinned"] = async (sessionID, integrationID) => {
+    const id = readPins((await root(sessionID)).metadata)[integrationID]
+    if (!id) return undefined
+    const { active, accounts } = await integration(integrationID)
+    const connection = accounts.find((item) => item.id === id)
+    // Ends because each move uses up a backup.
+    const next = async (reason: string) =>
+      (await fallBack(sessionID, integrationID, connection ?? { id }, reason)) ? pinned(sessionID, integrationID) : undefined
+    if (!connection) return next("was removed")
+    if (!canReplace(integrationID, connection, active)) return next("signs in differently from the new default account")
+    const credential = await resolve(connection)
+    return credential ? { connection, credential } : next("couldn't sign in")
+  }
+
   return {
     async list(sessionID) {
       const pins = readPins((await root(sessionID)).metadata)
@@ -149,26 +158,7 @@ export function createAccounts(ctx: Context): Accounts {
       return `This thread uses the ${name} account "${account.label}". Other threads are unchanged.`
     },
 
-    async pinned(sessionID, integrationID) {
-      const id = readPins((await root(sessionID)).metadata)[integrationID]
-      if (!id) return undefined
-      const { active, accounts } = await integration(integrationID)
-      const connection = accounts.find((item) => item.id === id)
-      if (!connection) {
-        await fallBack(sessionID, integrationID, { id }, "was removed")
-        return undefined
-      }
-      if (!canReplace(integrationID, connection, active)) {
-        await fallBack(sessionID, integrationID, connection, "signs in differently from the new default account")
-        return undefined
-      }
-      const credential = await resolve(connection)
-      if (!credential) {
-        await fallBack(sessionID, integrationID, connection, "couldn't sign in")
-        return undefined
-      }
-      return { connection, credential }
-    },
+    pinned,
 
     async active(integrationID) {
       const connection = await ctx.integration.connection.active(integrationID).catch(() => undefined)
@@ -176,16 +166,9 @@ export function createAccounts(ctx: Context): Accounts {
       return credential ? { connection, credential } : undefined
     },
 
-    async saved(integrationID, { fresh } = { fresh: false }) {
+    async saved(integrationID) {
       const { accounts } = await integration(integrationID)
-      const credentials = accounts.map((connection) => {
-        const known = !fresh && seen.get(connection.id)
-        if (known) return known
-        const credential = resolve(connection)
-        if (!seen.has(connection.id)) seen.set(connection.id, credential)
-        return credential
-      })
-      return (await Promise.all(credentials)).filter((credential) => credential !== undefined)
+      return (await Promise.all(accounts.map(resolve))).filter((credential) => credential !== undefined)
     },
 
     fallBack,

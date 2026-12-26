@@ -17,7 +17,7 @@ import {
   type SetInput,
 } from "./rpc.ts"
 import { keepFresh } from "./refresh.ts"
-import { carries, swapCredential, type Target } from "./swap.ts"
+import { carries, swapCredential, type Credential, type Target } from "./swap.ts"
 import { createTally, TallyError, type ObservedWindow } from "./tally.ts"
 import { activate, addTools } from "./tools.ts"
 import { createReporter, readFrame, readHeaders, REPORTS_USAGE } from "./usage.ts"
@@ -93,11 +93,10 @@ const setup: Setup = async (ctx) => {
     const pinned = await accounts.pinned(scope.sessionID, integrationID)
     const active = await accounts.active(integrationID)
     if (pinned) {
-      const others = await accounts.saved(integrationID)
+      const swap = (from?: Credential) => swapCredential(target, from, pinned.credential)
+      // The default can change after OpenCode built the request, which then carries another saved account's token.
       const swapped =
-        swapCredential(target, active ? [active.credential, ...others] : others, pinned.credential) ??
-        // The default changed, or its token was refreshed, after OpenCode built the request.
-        swapCredential(target, await accounts.saved(integrationID, { fresh: true }), pinned.credential)
+        swap(active?.credential) ?? (await accounts.saved(integrationID)).map(swap).find((result) => result !== undefined)
       if (swapped) {
         sent.set(key, { integrationID, pinned: pinned.connection, loginID: pinned.connection.id })
         return swapped
@@ -107,7 +106,7 @@ const setup: Setup = async (ctx) => {
     const isDefault = !!active && carries(target, active.credential)
     if (REPORTS_USAGE.has(integrationID))
       sent.set(key, { integrationID, loginID: isDefault ? active.connection.id : undefined })
-    return isDefault ? swapCredential(target, await accounts.saved(integrationID), active.credential) : undefined
+    return isDefault ? swapCredential(target, active.credential, active.credential) : undefined
   }
 
   /** Whether a refused request should be sent again because its thread has moved off the account that refused it. */

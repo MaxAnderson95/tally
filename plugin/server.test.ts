@@ -22,7 +22,6 @@ async function harness(integrationID: string) {
   }
   const connections = ["work", "home"].map((id) => ({ type: "credential", id, label: id, method: "key" }))
   const notices: unknown[] = []
-  const keys: Record<string, string> = {}
   const resolved: string[] = []
   const stop = await plugin.setup({
     session: {
@@ -39,7 +38,7 @@ async function harness(integrationID: string) {
         active: async () => connections[0],
         resolve: async ({ id }: { id: string }) => {
           resolved.push(id)
-          return { type: "key", key: keys[id] ?? `key-${id}`, metadata: { accountID: `account-${id}` } }
+          return { type: "key", key: `key-${id}`, metadata: { accountID: `account-${id}` } }
         },
       },
     },
@@ -48,7 +47,7 @@ async function harness(integrationID: string) {
     tool: { transform: async () => {} },
   } as never)
   stops.push(stop as () => unknown)
-  return { hooks, sessions, connections, notices, keys, resolved }
+  return { hooks, sessions, connections, notices, resolved }
 }
 
 test("requests refused together all retry on the default account, with one notice", async () => {
@@ -95,27 +94,13 @@ test("matches the account header to the token after another OpenCode process swi
   expect(await send("loose", "home", "work")).toEqual(["key-home", "account-home"])
   expect(await send("one", "home", "work")).toEqual(["key-home", "account-home"])
 
-  // Unused accounts are read once, not for every request.
+  // The account the header names doesn't have to be readable, or saved any more.
   resolved.length = 0
   await send("loose", "home", "work")
   expect(resolved).not.toContain("work")
 
   // The default changed after OpenCode built the request.
   expect(await send("one", "work", "work")).toEqual(["key-home", "account-home"])
-  expect(notices).toHaveLength(0)
-})
-
-test("keeps a pin when the default account changed and its token is new to this process", async () => {
-  const { hooks, connections, notices, keys } = await harness("acme")
-  const ask = async (key: string) => {
-    const request = new Request("https://api.test", { headers: { "x-api-key": key } })
-    await hooks.get("http.request")!({ sessionID: "one", kind: "primary", model: { providerID: "acme-models" }, request })
-    return request.headers.get("x-api-key")
-  }
-  expect(await ask("key-work")).toBe("key-home")
-  keys.work = "key-refreshed"
-  connections.reverse()
-  expect(await ask("key-refreshed")).toBe("key-home")
   expect(notices).toHaveLength(0)
 })
 

@@ -22,26 +22,38 @@ export function carries(target: Target, credential: Credential): boolean {
   return !!value && (target.url.includes(value) || Object.values(target.headers).some((header) => header.includes(value)))
 }
 
+// OpenCode reads the token for each request, but keeps the ChatGPT account it loaded a location with until its own process
+// switches the default. After a switch in another process the header names an account the token doesn't belong to, and
+// that account may no longer be saved, so the value is set from the account in use instead of looked up.
+function matchChatGPTAccount(target: Target, to: Credential): Target {
+  const account = to.metadata?.accountID
+  if (typeof account !== "string") return target
+  const headers = Object.entries(target.headers).map(([name, value]) => [
+    name,
+    name.toLowerCase() === "chatgpt-account-id" ? account : value,
+  ])
+  return { ...target, headers: Object.fromEntries(headers) }
+}
+
 /**
- * Rewrites a request to authenticate as `to`, by replacing the token of whichever of the `others` it carries, and every
- * account identifier saved with the others wherever it appears. The identifiers can belong to a different account than
- * the token: OpenCode reads the token for each request, but keeps the ChatGPT account header it loaded a location with
- * when another OpenCode process switches the default. Returns undefined when the request carries none of the tokens,
- * which means the provider authenticates some other way (request signing, a configured key).
+ * Rewrites a request built with one credential to use another, by replacing the first credential's token and saved
+ * account identifiers wherever they appear. Returns undefined when the request does not carry the first credential's
+ * token, which means the provider authenticates some other way (request signing, a configured key).
  */
-export function swapCredential(target: Target, others: Credential[], to: Credential): Target | undefined {
+export function swapCredential(target: Target, from: Credential | undefined, to: Credential): Target | undefined {
   const next = secret(to)
-  const sender = [to, ...others].find((credential) => credential.type === to.type && carries(target, credential))
-  const previous = sender && secret(sender)
-  if (!next || !previous) return undefined
+  if (!next) return undefined
+  // The account is also the default, or another plugin already authenticated this request as it.
+  if (carries(target, to)) return matchChatGPTAccount(target, to)
+  const previous = from && secret(from)
+  if (!previous || from.type !== to.type || !carries(target, from)) return undefined
 
   let url = target.url.replaceAll(previous, next)
   const headers = Object.fromEntries(
     Object.entries(target.headers).map(([name, value]) => [name, value.replaceAll(previous, next)]),
   )
-  const own = new Set(Object.values(to.metadata ?? {}))
-  for (const [key, value] of others.flatMap((credential) => Object.entries(credential.metadata ?? {}))) {
-    if (typeof value !== "string" || value.length < MIN_IDENTIFIER || own.has(value)) continue
+  for (const [key, value] of Object.entries(from.metadata ?? {})) {
+    if (typeof value !== "string" || value.length < MIN_IDENTIFIER) continue
     const replacement = to.metadata?.[key]
     for (const [name, header] of Object.entries(headers)) {
       if (header !== value) continue
@@ -50,5 +62,5 @@ export function swapCredential(target: Target, others: Credential[], to: Credent
     }
     if (typeof replacement === "string") url = url.replaceAll(value, replacement)
   }
-  return { url, headers }
+  return matchChatGPTAccount({ url, headers }, to)
 }
