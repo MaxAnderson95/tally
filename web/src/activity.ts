@@ -1,52 +1,81 @@
-import type { Group, Status } from './api'
+import type { Activity, ActivityEntry } from './api'
 
-export type ActivityRange = 'today' | 'yesterday' | 'last30days'
-export type Provider = 'anthropic' | 'openai' | 'opencode-go' | 'xai'
-export type Tokens = { input: number; output: number; reasoning: number; cacheRead: number; cacheWrite: number; total: number }
-export type PricingCoverage = {
-  fullyPricedRows: number; boundedRows: number; partiallyPricedRows: number; unpricedRows: number; missingUsageRows: number
-  pricedComponents: Tokens; unpricedComponents: Tokens
+export const ranges = [
+  { id: 'today', label: 'Today', from: 0, to: 0 },
+  { id: 'yesterday', label: 'Yesterday', from: 1, to: 1 },
+  { id: '7days', label: '7 days', from: 6, to: 0 },
+  { id: '30days', label: '30 days', from: 29, to: 0 },
+] as const
+export type Range = (typeof ranges)[number]
+
+export type Total = {
+  requests: number
+  input: number
+  output: number
+  cached: number
+  tokens: number
+  cost: number
+  unpriced: number
 }
-export type Estimate = {
-  status: 'scalar' | 'range' | 'partial' | 'unpriced' | 'empty'; currency: 'USD'; lower: string | null; upper: string | null
-  coverage: PricingCoverage
-  exclusions: { provider: Provider; modelId: string; reason: string; rows: number; tokens: Tokens | null }[]
+export type ProviderTotal = Total & { provider: string }
+export type ModelTotal = ProviderTotal & { model: string }
+
+const dayLength = 86_400_000
+const empty = (): Total => ({ requests: 0, input: 0, output: 0, cached: 0, tokens: 0, cost: 0, unpriced: 0 })
+
+function add(total: Total, entry: ActivityEntry) {
+  const { input, output, reasoning, cacheRead, cacheWrite } = entry.tokens
+  total.requests += entry.requests
+  total.input += input
+  total.output += output + reasoning
+  total.cached += cacheRead + cacheWrite
+  total.tokens += input + output + reasoning + cacheRead + cacheWrite
+  total.cost += entry.estimatedCost
+  total.unpriced += entry.unpricedRequests
 }
-export type Aggregate = {
-  rows: number; missingUsageRows: number; tokens: Tokens | null
-  recordedCost: { amount: string | null; currency: 'USD'; rowsWithCost: number; missingCostRows: number; ambiguousZeroRows: number }
-  estimate: Estimate
+
+/** Whole days between a date and today, both in the machine's own time zone. */
+function daysAgo(date: string, timezone: string, now: number) {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+  return Math.round((Date.parse(today) - Date.parse(date)) / dayLength)
 }
-export type ActivityData = {
-  range: ActivityRange; startAt: string; endAt: string; timezone: string
-  source: {
-    namespaceId: string; schemaRevision: string; attribution: 'provider_local_database'; partialHistory: true
-    qualifications: string[]; lastRetainedAt: string | null
+
+function* entries(activities: Activity[], now: number) {
+  for (const { timezone, days } of activities)
+    for (const day of days) {
+      const ago = daysAgo(day.date, timezone, now)
+      for (const entry of day.entries) yield { ago, entry }
+    }
+}
+
+/** Sums a range over any number of machines, largest cost first. */
+export function summarize(activities: Activity[], range: Range, now: number) {
+  const total = empty()
+  const providers = new Map<string, { total: Total; models: Map<string, Total> }>()
+  for (const { ago, entry } of entries(activities, now)) {
+    if (ago > range.from || ago < range.to) continue
+    let provider = providers.get(entry.provider)
+    if (!provider) providers.set(entry.provider, (provider = { total: empty(), models: new Map() }))
+    let model = provider.models.get(entry.model)
+    if (!model) provider.models.set(entry.model, (model = empty()))
+    for (const target of [total, provider.total, model]) add(target, entry)
   }
-  pricing: { revision: string; observedOn: string; digest: string; basis: 'standard_global_api_equivalent' | 'models_dev_catalog' }
-  totals: Aggregate
-  providers: { provider: Provider; label: string; totals: Aggregate; models: { modelId: string; totals: Aggregate }[] }[]
-  trend: { range: 'last30days'; startAt: string; endAt: string; days: { date: string; startAt: string; endAt: string; selected: boolean; totals: Aggregate }[] }
+  const byCost = (a: Total, b: Total) => b.cost - a.cost || b.tokens - a.tokens
+  return {
+    total,
+    providers: [...providers].map(([provider, { total }]): ProviderTotal => ({ provider, ...total })).sort(byCost),
+    models: [...providers]
+      .flatMap(([provider, { models }]) => [...models].map(([model, total]): ModelTotal => ({ provider, model, ...total })))
+      .sort(byCost),
+  }
 }
-export type ActivityResponse = { status: Status; activity: Group<ActivityData> }
-export function decodeActivity(text: string): ActivityResponse {
-  const result: ActivityResponse = JSON.parse(text)
-  if (result.status.apiMajor !== 1) throw new Error('Update Tally: this API version is incompatible.')
-  return result
+
+/** Thirty daily totals, oldest first, ending today. */
+export function trend(activities: Activity[], now: number) {
+  const days = Array.from({ length: 30 }, (_, index) => ({ ago: 29 - index, ...empty() }))
+  for (const { ago, entry } of entries(activities, now)) {
+    const day = days[29 - ago]
+    if (day) add(day, entry)
+  }
+  return days
 }
-const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
-export const compactTokens = (count: number) => compact.format(count)
-export const usd = (value: string) => {
-  const amount = Number(value)
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: amount >= 100 ? 0 : 2 }).format(amount)
-}
-export const tokenLabel = (value: Aggregate) => value.rows === 0 ? 'no activity' : value.tokens === null ? 'usage missing' : `${compactTokens(value.tokens.total)} tokens`
-// Partial bounds cover priced components only, so the lower bound is the only honest claim about all activity.
-export function apiValue(value: Aggregate): string | null {
-  const { status, lower, upper } = value.estimate
-  if (status === 'empty') return null
-  if (lower === null || upper === null) return 'Not priced'
-  if (status === 'partial') return `at least ${usd(lower)}`
-  return lower === upper ? usd(lower) : `${usd(lower)} to ${usd(upper)}`
-}
-export const activityRanges = [{ value: 'today', label: 'Today' }, { value: 'yesterday', label: 'Yesterday' }, { value: 'last30days', label: 'Last 30 days' }] satisfies { value: ActivityRange; label: string }[]

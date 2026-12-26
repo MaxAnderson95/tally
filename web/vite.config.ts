@@ -1,4 +1,10 @@
-import { defineConfig } from 'vite'
+import { loadEnv } from 'vite'
+import { defineConfig } from 'vitest/config'
 
-// Icons and install metadata are generated into assets/web by scripts/make-icons.sh.
-export default defineConfig({ publicDir: '../assets/web' })
+const { TALLY_URL = 'http://127.0.0.1:7484' } = loadEnv('', '.', 'TALLY_')
+
+export default defineConfig({
+  base: '/',
+  server: { proxy: { '/api': TALLY_URL } },
+  test: { include: ['test/**/*.test.ts'] },
+})

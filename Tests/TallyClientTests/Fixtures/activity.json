@@ -1,0 +1,130 @@
+{
+  "machineId": "machine_laptop",
+  "scannedAt": "2026-12-25T17:46:28.245795-05:00",
+  "timezone": "America/New_York",
+  "pricesAt": "2026-12-25T17:45:07.487625-05:00",
+  "days": [
+    {
+      "date": "2026-12-24",
+      "entries": [
+        {
+          "provider": "anthropic",
+          "model": "claude-haiku-demo",
+          "requests": 14,
+          "tokens": {
+            "input": 57203,
+            "output": 33611,
+            "reasoning": 12274,
+            "cacheRead": 1533837,
+            "cacheWrite": 72687
+          },
+          "estimatedCost": 0.53087045,
+          "unpricedRequests": 0
+        },
+        {
+          "provider": "anthropic",
+          "model": "claude-opus-demo",
+          "requests": 9,
+          "tokens": {
+            "input": 40225,
+            "output": 18240,
+            "reasoning": 8638,
+            "cacheRead": 841832,
+            "cacheWrite": 54781
+          },
+          "estimatedCost": 1.63637225,
+          "unpricedRequests": 0
+        },
+        {
+          "provider": "openai",
+          "model": "gpt-demo",
+          "requests": 7,
+          "tokens": {
+            "input": 31156,
+            "output": 12968,
+            "reasoning": 7527,
+            "cacheRead": 567582,
+            "cacheWrite": 22305
+          },
+          "estimatedCost": 0.4253884,
+          "unpricedRequests": 0
+        },
+        {
+          "provider": "opencode-go",
+          "model": "unlisted-demo",
+          "requests": 3,
+          "tokens": {
+            "input": 21498,
+            "output": 9162,
+            "reasoning": 2965,
+            "cacheRead": 133745,
+            "cacheWrite": 7289
+          },
+          "estimatedCost": 0,
+          "unpricedRequests": 3
+        }
+      ]
+    },
+    {
+      "date": "2026-12-25",
+      "entries": [
+        {
+          "provider": "anthropic",
+          "model": "claude-haiku-demo",
+          "requests": 11,
+          "tokens": {
+            "input": 55797,
+            "output": 14192,
+            "reasoning": 11158,
+            "cacheRead": 931158,
+            "cacheWrite": 65384
+          },
+          "estimatedCost": 0.35739279999999995,
+          "unpricedRequests": 0
+        },
+        {
+          "provider": "anthropic",
+          "model": "claude-opus-demo",
+          "requests": 7,
+          "tokens": {
+            "input": 18140,
+            "output": 12230,
+            "reasoning": 6042,
+            "cacheRead": 719915,
+            "cacheWrite": 46212
+          },
+          "estimatedCost": 1.1962825,
+          "unpricedRequests": 0
+        },
+        {
+          "provider": "openai",
+          "model": "gpt-demo",
+          "requests": 10,
+          "tokens": {
+            "input": 49400,
+            "output": 25686,
+            "reasoning": 10576,
+            "cacheRead": 948664,
+            "cacheWrite": 57379
+          },
+          "estimatedCost": 0.7659108,
+          "unpricedRequests": 0
+        },
+        {
+          "provider": "opencode-go",
+          "model": "unlisted-demo",
+          "requests": 4,
+          "tokens": {
+            "input": 13325,
+            "output": 6799,
+            "reasoning": 4156,
+            "cacheRead": 379216,
+            "cacheWrite": 34420
+          },
+          "estimatedCost": 0,
+          "unpricedRequests": 4
+        }
+      ]
+    }
+  ]
+}

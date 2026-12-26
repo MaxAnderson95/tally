@@ -1,111 +1,557 @@
-import { useState, type CSSProperties } from 'react'
-import { balanceLabel, clockLabel, confirmedWeeklyLimit, groupIsStale, moneyLabel, overviewWindows, percentage, quotaWarning, resetCountLabel, type Account, type Fault } from './api'
-import { providerName } from './ProviderLogo'
-import { useResetControls } from './ResetControls'
-import { QuotaRow, TallyMeter, Warning, WeeklyLimitNotice } from './QuotaRow'
-import { ColorPicker, type PreferenceChange } from './AccountPreferences'
-import { Collapse } from './motion'
+import { useState, useRef, useLayoutEffect } from "react";
+import {
+  api,
+  type Machine,
+  type Login,
+  type Subscription,
+  type Integration,
+  type State,
+} from "./api";
+import { Age, Icon, Modal, logins, money, usable, useSession } from "./ui";
+import { accountSource, connection, integrations, subtitle } from "./connections";
+import {
+  issue as issueOf,
+  quota,
+  rank,
+  localTime,
+  urgency,
+  filledStrokes,
+  type reading,
+} from "./quota";
+import { Settings } from "./Settings";
+import "./accounts.css";
+import logos from "./logos.json";
 
-type RowProps = {
-  account: Account; timezone: string; disconnected: boolean; inventoryError: Fault | null; now: number
-  save: (change: PreferenceChange) => Promise<boolean>; saving: boolean; warmupWarning?: string
-  activate: (id: string) => Promise<void>; switching?: string
+type Account = { s: Subscription };
+type Reading = ReturnType<typeof reading>;
+export function Mark({
+  s,
+  integration = s.provider,
+}: {
+  s: Pick<Subscription, "provider" | "color">;
+  integration?: Integration;
+}) {
+  const logo = logos[integration];
+  return (
+    <span className="mark" data-color={s.color}>
+      <svg viewBox={logo.viewBox} fill="currentColor" aria-hidden="true">
+        <path d={logo.d} />
+      </svg>
+    </span>
+  );
 }
-
-function extraSummary(account: Account) {
-  const extra = account.groups.extraUsage.data
-  switch (extra?.presentation) {
-    case 'off': return 'Off'
-    case 'bounded': return `${moneyLabel(extra.remaining)} left`
-    case 'used_only': return `${moneyLabel(extra.used)} used`
-    default: return 'Unavailable'
+export function Name({ text }: { text: string }) {
+  const ref = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    if (!text.includes("@")) {
+      el.textContent = text;
+      return;
+    }
+    const chars = Array.from(text);
+    const fit = () => {
+      el.textContent = text;
+      if (el.scrollWidth <= el.clientWidth) return;
+      let lo = 0,
+        hi = chars.length;
+      const cut = (n: number) =>
+        chars.slice(0, Math.ceil(n / 2)).join("") +
+        "…" +
+        chars.slice(chars.length - Math.floor(n / 2)).join("");
+      while (lo + 1 < hi) {
+        const n = Math.floor((lo + hi) / 2);
+        el.textContent = cut(n);
+        if (el.scrollWidth > el.clientWidth) hi = n;
+        else lo = n;
+      }
+      el.textContent = cut(lo);
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    fit();
+    return () => observer.disconnect();
+  }, [text]);
+  return <b className="name" aria-label={text} title={text} ref={ref} />;
+}
+function Meter({ x }: { x: Reading }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [count, setCount] = useState(30);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const fit = () => setCount(Math.max(1, Math.round(el.clientWidth / 30)) * 5);
+    const observer = new ResizeObserver(fit);
+    observer.observe(el);
+    fit();
+    return () => observer.disconnect();
+  }, []);
+  const filled = filledStrokes(x.left, count);
+  return (
+    <span ref={ref} className="strokes" aria-hidden="true">
+      {Array.from({ length: count }, (_, i) => (
+        <i key={i}>{i < filled && <u />}</i>
+      ))}
+    </span>
+  );
+}
+function Windows({
+  s,
+  detail = false,
+  needsSignIn = false,
+}: Account & { detail?: boolean; needsSignIn?: boolean }) {
+  const { now } = useSession();
+  const q = quota(s, now);
+  if (s.kind === "api_key") return <small>Billed per token</small>;
+  if (!q.windows.length) return needsSignIn || issueOf(s) ? null : <Issue text="No reading" />;
+  return (
+    <span className={detail ? "limits detailed" : "limits"}>
+      {q.windows.map((x) => {
+        const exact = detail && x.w.resetsAt ? `, ${localTime(x.w.resetsAt, now, true)}` : "";
+        const empty = x.left === 0;
+        return (
+          <span
+            key={x.w.id}
+            className="limit"
+            data-level={needsSignIn || s.reading.error || s.reading.stale ? "old" : x.level}
+          >
+            <span className={x.w.label.length > 14 ? "long-window" : undefined}>{x.w.label}</span>
+            <Meter x={x} />
+            <strong>
+              {x.percent}
+              <span className="sr"> left</span>
+            </strong>
+            <small className="timing">
+              {!empty && (
+                <span>
+                  {x.resetTime}
+                  {exact}
+                </span>
+              )}
+              {(empty || Number.isFinite(x.forecast)) && (
+                <b>
+                  {x.time[0].toUpperCase() + x.time.slice(1)}
+                  {empty && exact}
+                </b>
+              )}
+            </small>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+function Facts({ s, home = false }: Account & { home?: boolean }) {
+  const { now } = useSession();
+  const u = s.usage;
+  const at = s.reading.observedAt;
+  const extra = u?.extraUsage;
+  return (
+    <span className="facts">
+      {!home && s.reading.error && <span className="warning">{s.reading.error.message}</span>}
+      {extra && extra.enabled !== false && (extra.used || extra.enabled || extra.limit) && (
+        <span>
+          Extra usage{" "}
+          <b>
+            {extra.used ? money(extra.used) : extra.limit ? "limit" : "on"}
+            {extra.limit && `${extra.used ? " of" : ""} ${money(extra.limit)}`}
+          </b>
+        </span>
+      )}
+      {u?.credits && (u.credits.unlimited || u.credits.balance) && (
+        <span>
+          Credits <b>{u.credits.unlimited ? "Unlimited" : u.credits.balance}</b>
+        </span>
+      )}
+      {home && u?.resetsAvailable != null && (
+        <span>
+          Banked resets <b>{u.resetsAvailable}</b>
+        </span>
+      )}
+      {home && at && now - Date.parse(at) >= 300000 && (
+        <span>
+          Read <Age at={at} />
+        </span>
+      )}
+    </span>
+  );
+}
+function Identity({ s, label = s.name, entries }: Account & { label?: string; entries: Login[] }) {
+  const caption = subtitle(accountSource(s, entries), s.plan);
+  return (
+    <span className="identity">
+      <Mark s={s} integration={entries[0]?.integration} />
+      <span>
+        <Name text={label} />
+        {label !== caption && <small>{caption}</small>}
+      </span>
+    </span>
+  );
+}
+/** An old reading only waits for the next one. The others may need a person. */
+function Issue({ text }: { text: string }) {
+  return <small className={/^(Sign|Reading)/.test(text) ? "warning" : undefined}>{text}</small>;
+}
+function AccountRow({ s, login }: Account & { login?: Login }) {
+  const { state, lost } = useSession();
+  const entries = login ? [login] : logins(state.machines, s.id).map((x) => x.l);
+  const needsSignIn = entries.length > 0 && entries.every((l) => l.needsSignIn);
+  const issue = issueOf(s, needsSignIn ? entries[0] : undefined, lost);
+  return (
+    <>
+      <span className="account-head">
+        <Identity s={s} label={login?.label} entries={entries} />
+        {issue && <Issue text={issue} />}
+        <Icon name="next" size={16} />
+      </span>
+      <Windows s={s} needsSignIn={needsSignIn} />
+      <Facts s={s} home />
+    </>
+  );
+}
+function onMachine(m: Machine, p: Integration, subscriptions: State["subscriptions"], now: number) {
+  const choices = rank(
+    m.logins.filter((x) => x.integration === p),
+    subscriptions,
+    now,
+  );
+  const current = choices.find((x) => x.l.active);
+  const others = choices.filter((x) => !x.l.active);
+  const best = others.find((x) => x.tier < 2 && usable(m, x.l));
+  const offer =
+    current &&
+    !issueOf(current.s, current.l) &&
+    current.q.urgent &&
+    best &&
+    !best.q.urgent &&
+    (best.tier < current.tier || (best.tier === current.tier && best.q.floor > current.q.floor))
+      ? best
+      : undefined;
+  return { m, p, current, others, best, offer };
+}
+type Place = { m: Machine; p: Integration };
+function Switch({
+  m,
+  l,
+  s,
+  best = false,
+  quick = false,
+  chooser = false,
+  done,
+}: Account & {
+  m: Machine;
+  l: Login;
+  best?: boolean;
+  quick?: boolean;
+  chooser?: boolean;
+  done: () => void;
+}) {
+  const { locked, run, state } = useSession();
+  const [ask, set] = useState(false);
+  const old = m.logins.find((x) => x.active && x.integration === l.integration);
+  const disabled = locked || !usable(m, l) || l.active;
+  async function activate() {
+    if (disabled) return;
+    const undo =
+      old &&
+      state.subscriptions.some((x) => x.id === old.subscriptionId && x.kind === "subscription")
+        ? { machine: m.id, previous: old.id, current: l.id }
+        : undefined;
+    if (await run(() => api.activate(m.id, l.id), `${m.name} switched to ${l.label}`, undo)) {
+      done();
+      requestAnimationFrame(() =>
+        document.getElementById(slot(m, l.integration))?.focus({ preventScroll: true }),
+      );
+    }
+    set(false);
   }
-}
-
-export function AccountRow({ account, timezone, disconnected, inventoryError, now, save, saving, warmupWarning, activate, switching }: RowProps) {
-  const quota = account.groups.quotas
-  const windows = overviewWindows(account)
-  const quotaStale = disconnected || groupIsStale(quota, now)
-  const weeklyLimit = disconnected ? null : confirmedWeeklyLimit(account, now)
-  const extraLabel = account.provider === 'xai' ? 'PAYG' : 'Extra usage'
-  const [details, setDetails] = useState(false)
-  const resets = useResetControls(account)
-  const stale = quotaStale || windows.some(window => window.stale || (window.resetAt !== null && Date.parse(window.resetAt) <= now))
-  const warning = quotaWarning(account, disconnected, inventoryError, now)
-  const errors = [...new Set(Object.values(account.groups).flatMap(group => group.error ? [group.error.message] : []))]
-  const plan = account.groups.plan.data?.name
-  const provider = providerName(account.provider)
-  const selectable = account.active != null && !disconnected && !inventoryError
-  const detailsId = `details-${account.id}`
-  return <article className="account" data-open={details} aria-label={`${provider} ${account.name}`}>
-    <div className="account-identity">
-      <ColorPicker account={account} save={save} disabled={saving || disconnected} />
-      <div className="account-name">
-        <h3>{account.name}</h3>
-        <p>{provider}{plan && !provider.toLowerCase().endsWith(plan.toLowerCase()) && <> {plan}</>}{!plan && ' plan unknown'}</p>
-      </div>
-      <div className="account-flags">
-        {stale && <span className="flag-warning" tabIndex={0} aria-label={warning || 'Stale reading'}><Warning /><span role="tooltip">{warning || 'Last-good values may be out of date.'}</span></span>}
-        {resets.warning}
-      </div>
-    </div>
-    <div className="account-selection">
-      {account.active === true && selectable ? <span className="active-mark">Active in OpenCode</span>
-        : <button className="quiet-button" disabled={!!switching || !selectable} onClick={() => void activate(account.id)}>{switching === account.id ? 'Switching…' : 'Use in OpenCode'}</button>}
-      {!selectable && <span className="muted">Selection unavailable</span>}
-    </div>
-    <div className="account-windows" style={{ '--count': Math.max(1, windows.length) } as CSSProperties}>
-      {weeklyLimit ? <WeeklyLimitNotice window={weeklyLimit} now={now} />
-        : windows.length === 0 ? <div className="window-missing"><TallyMeter percent={null} label="Quota" uncertain /><p>{quota.observedAt ? 'No quota windows reported' : 'Quota unavailable'}</p></div>
-          : windows.map(window => <QuotaRow key={window.id} window={window} stale={quotaStale} now={now} />)}
-    </div>
-    <div className="account-facts">
-      {(account.provider === 'anthropic' || account.provider === 'xai') && <span><span className="muted">{extraLabel}</span> {extraSummary(account)}{(disconnected || groupIsStale(account.groups.extraUsage)) && ' (out of date)'}</span>}
-      {account.provider === 'openai' && <>
-        <span><span className="muted">Credits</span> {account.groups.balances.data?.items.map(balanceLabel).join(', ') ?? 'Unavailable'}{(disconnected || groupIsStale(account.groups.balances)) && ' (out of date)'}</span>
-        <span><span className="muted">Resets</span> {account.groups.resetSummary.data?.availableCount ?? '?'}</span>
-      </>}
-      <button className="account-toggle" aria-expanded={details} aria-controls={detailsId} onClick={() => setDetails(!details)}>
-        {details ? 'Less' : 'More'}<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+  return (
+    <>
+      <button
+        className={quick ? "primary quick" : best ? "primary" : "use"}
+        disabled={disabled}
+        aria-label={`Use ${l.label} on ${m.name}`}
+        onClick={() => (s.kind === "api_key" ? set(true) : void activate())}
+      >
+        {quick ? (
+          <>
+            <span>Use</span>
+            <Name text={l.label} />
+          </>
+        ) : chooser ? (
+          "Use"
+        ) : (
+          `Use on ${m.name}`
+        )}
       </button>
+      {ask && (
+        <Modal title={`Use ${l.label} on ${m.name}?`} close={() => set(false)}>
+          <p>
+            {connection(l.integration)} will bill every request using this API key per token. Pinned
+            threads keep their account.
+          </p>
+          <div className="actions">
+            <button onClick={() => set(false)}>Cancel</button>
+            <button disabled={disabled} className="primary" onClick={() => void activate()}>
+              Use API key
+            </button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+function slot(m: Machine, p: Integration) {
+  return `active-${m.id}-${p}`;
+}
+function Active({
+  m,
+  p,
+  choose,
+  current,
+  offer,
+}: ReturnType<typeof onMachine> & { choose: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const previous = useRef(current?.l.id);
+  useLayoutEffect(() => {
+    const changed = previous.current !== current?.l.id;
+    previous.current = current?.l.id;
+    if (!changed || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    ref.current?.querySelector(".identity")?.animate(
+      [
+        { opacity: 0.3, transform: "translateY(5px)" },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 170, easing: "cubic-bezier(.23,1,.32,1)" },
+    );
+    ref.current?.querySelectorAll(".strokes").forEach((el) =>
+      el.animate([{ clipPath: "inset(0 95% 0 -5%)" }, { clipPath: "inset(0 -5% 0 -5%)" }], {
+        duration: 200,
+        easing: "cubic-bezier(.23,1,.32,1)",
+      }),
+    );
+  }, [current?.l.id]);
+  if (!current) return null;
+  const { l, s } = current;
+  return (
+    <div className="slot">
+      <button
+        ref={ref}
+        id={slot(m, p)}
+        className="account-row"
+        onClick={choose}
+        aria-haspopup="dialog"
+      >
+        <AccountRow s={s} login={l} />
+      </button>
+      {offer && <Switch m={m} {...offer} quick done={() => {}} />}
     </div>
-    {(warmupWarning || resets.hasResult) && <div className="account-notes">
-      {resets.result}
-      {warmupWarning && <p className="note-warn" role="status">Auto warm-up: {warmupWarning} Review it in Settings.</p>}
-    </div>}
-    <Collapse open={details} id={detailsId} className="account-details">
-      {errors.map(error => <p className="note-warn" role="alert" key={error}>{error}</p>)}
-      {windows.some(window => window.resetAt) && <dl className="facts">{windows.filter(window => window.resetAt).map(window => {
-        const pacing = !quotaStale && !window.stale && window.resetAt && Date.parse(window.resetAt) > now ? window.pacing : null
-        return <div key={window.id}>
-          <dt>{window.label}</dt>
-          <dd>Resets {clockLabel(Date.parse(window.resetAt!), timezone, now)}{pacing && <span className="muted">{pacing.runOutAt ? `At this pace, runs out ${clockLabel(Date.parse(pacing.runOutAt), timezone, now)}` : 'At this pace, lasts until reset'}</span>}</dd>
+  );
+}
+function Chooser({
+  m,
+  p,
+  close,
+  open,
+  done,
+}: Place & { close: () => void; open: (id: string) => void; done: () => void }) {
+  const { client, state, now, lost } = useSession();
+  const { current, others, best } = onMachine(m, p, state.subscriptions, now);
+  const candidates = others.filter((x) => x.s.kind !== "api_key");
+  const keys = others.filter((x) => x.s.kind === "api_key");
+  function item({ l, s }: (typeof others)[number]) {
+    return (
+      <div className="candidate" key={l.id}>
+        <div className="line">
+          <button className="inspect" onClick={() => open(s.id)}>
+            <Mark s={s} integration={p} />
+            <span>
+              <Name text={l.label} />
+              <small>
+                {l.active
+                  ? "In use"
+                  : l === best?.l
+                    ? `Best available${l.integration === "opencode" ? " / " + connection(l.integration, s.kind) : ""}`
+                    : s.kind === "api_key"
+                      ? connection(l.integration, s.kind)
+                      : l.integration === "opencode"
+                        ? connection(l.integration, s.kind)
+                        : s.plan}
+              </small>
+            </span>
+            <Icon name="next" size={14} />
+          </button>
+          {l.active ? null : l.needsSignIn ? (
+            <small>Sign in to OpenCode</small>
+          ) : (
+            <Switch s={s} m={m} l={l} chooser best={best?.l === l} done={done} />
+          )}
         </div>
-      })}</dl>}
-      {(account.provider === 'anthropic' || account.provider === 'xai') && <section className="detail-block" aria-label={extraLabel}>
-        <h4>{extraLabel}</h4>
-        {account.groups.extraUsage.data?.presentation === 'bounded' ? <div className="window">
-          <span className="window-label">Left</span>
-          <TallyMeter percent={account.groups.extraUsage.data.remainingPercent} label={extraLabel} />
-          <strong className="window-percent">{percentage(account.groups.extraUsage.data.remainingPercent)}</strong>
-          <p className="window-timing"><span>{moneyLabel(account.groups.extraUsage.data.used)} used of {moneyLabel(account.groups.extraUsage.data.limit)}</span></p>
-        </div> : <p>{extraSummary(account)}</p>}
-      </section>}
-      {account.provider === 'openai' && <section className="detail-block" aria-label="Reset credits">
-        <h4>{resetCountLabel(account.groups.resetSummary.data)}</h4>
-        {(disconnected || groupIsStale(account.groups.resetSummary)) && <p className="muted">This count is out of date.</p>}
-        {account.groups.resetDetails.data === null ? <p className="muted">Credit list unavailable</p>
-          : account.groups.resetDetails.data.credits.length === 0 ? <p className="muted">No reset credits reported</p>
-          : <ul className="credits">{account.groups.resetDetails.data.credits.map(credit => <li key={credit.id}>
-            <div><strong>{credit.title ?? 'Reset credit'}</strong>
-              <span className="muted">{credit.expiry.kind === 'at' ? `Expires ${new Date(credit.expiry.at).toLocaleDateString(undefined, { timeZone: timezone, dateStyle: 'medium' })}` : credit.expiry.kind === 'none' ? 'No expiry' : 'Expiry unknown'}{credit.available === false && ', unavailable'}</span>
-              {credit.description && <span className="muted">{credit.description}</span>}
+        {l.active && l.needsSignIn && <small>Sign in to OpenCode</small>}
+        {s.kind !== "api_key" && <Windows s={s} needsSignIn={l.needsSignIn} />}
+        {!lost && s.reading.stale && s.reading.observedAt && (
+          <small>
+            Stale: <Age at={s.reading.observedAt} />
+          </small>
+        )}
+        <Facts s={s} />
+      </div>
+    );
+  }
+  return (
+    <Modal title={`${connection(p, current?.s.kind)} on ${m.name}`} close={close}>
+      {client.access === "read" && <p>Read-only access</p>}
+      {m.connection === "offline" && <p>{m.name} is offline.</p>}
+      {m.openCode.error && <p className="warning">{m.openCode.error.message}</p>}
+      {current && item(current)}
+      {candidates.map(item)}
+      {keys.length > 0 && (
+        <>
+          <h3 className="key-heading">API keys bill per token</h3>
+          {keys.map(item)}
+        </>
+      )}
+    </Modal>
+  );
+}
+function Detail({ s, close, done }: Account & { close: () => void; done: () => void }) {
+  const { state, now } = useSession();
+  const entries = logins(state.machines, s.id);
+  const source = accountSource(
+    s,
+    entries.map((x) => x.l),
+  );
+  return (
+    <Modal
+      title={s.name}
+      mark={<Mark s={s} integration={entries[0]?.l.integration} />}
+      subtitle={subtitle(source, s.plan)}
+      close={close}
+    >
+      <div className="stack">
+        <Windows s={s} detail />
+        <Facts s={s} />
+        {s.reading.observedAt && (
+          <small>
+            {s.reading.stale ? "Stale. Updated" : "Updated"} {localTime(s.reading.observedAt, now)}
+          </small>
+        )}
+        {(s.reading.stale || s.reading.error) && s.reading.nextAttemptAt && (
+          <small>Next attempt: {localTime(s.reading.nextAttemptAt, now)}</small>
+        )}
+        <div className="targets">
+          {entries.map(({ m, l }) => (
+            <div key={m.id + l.id}>
+              {source !== connection(l.integration, s.kind) && (
+                <small>{connection(l.integration, s.kind)}</small>
+              )}
+              {l.label !== s.name && <small>{l.label}</small>}
+              {l.active ? (
+                <span className="line">
+                  <Icon name="check" />
+                  Active on {m.name}
+                </span>
+              ) : (
+                <Switch m={m} l={l} s={s} done={done} />
+              )}
+              {m.connection === "offline" ? (
+                <small>Offline</small>
+              ) : l.needsSignIn ? (
+                <small>Sign in to OpenCode</small>
+              ) : null}
             </div>
-            {resets.action(credit)}
-          </li>)}</ul>}
-        <p className="fine-print">Using a credit asks for confirmation first. OpenAI decides which windows reset.</p>
-      </section>}
-      {windows.some(window => window.pacing) && <p className="fine-print">Pace estimates assume your average usage rate continues.</p>}
-    </Collapse>
-  </article>
+          ))}
+        </div>
+        <Settings s={s} close={done} />
+      </div>
+    </Modal>
+  );
+}
+export function Accounts() {
+  const { state, now, client, lost } = useSession();
+  const [target, choose] = useState<{ machine: string; p: Integration }>();
+  const [id, open] = useState<string>();
+  const selected = state.subscriptions.find((s) => s.id === id);
+  const machine = state.machines.find((m) => m.id === target?.machine);
+  const close = () => {
+    open(undefined);
+    choose(undefined);
+  };
+  const active = new Set(
+    state.machines.flatMap((m) => m.logins.filter((l) => l.active).map((l) => l.subscriptionId)),
+  );
+  const other = state.subscriptions.filter((s) => !active.has(s.id));
+  const groups = state.machines.map((m) => ({
+    m,
+    rows: integrations
+      .filter((p) => m.logins.some((l) => l.active && l.integration === p))
+      .map((p) => {
+        const row = onMachine(m, p, state.subscriptions, now);
+        return client.access === "full" && !lost ? row : { ...row, offer: undefined };
+      }),
+  }));
+  const urgent = groups
+    .flatMap((g) => g.rows)
+    .filter((row) => row.current)
+    .slice(1)
+    .flatMap(({ m, p, current, offer }) => (current && offer ? [{ m, p, current, offer }] : []));
+  return (
+    <>
+      <h1 className="sr">Accounts</h1>
+      {urgent.length > 0 && (
+        <div className="urgent-list">
+          {urgent.map(({ m, p, current, offer }) => (
+            <div key={slot(m, p)} className="urgent-line">
+              <span>
+                <b>{current.l.label}</b> on {m.name}: <strong>{urgency(current.q.limiting)}</strong>
+              </span>
+              <Switch m={m} {...offer} quick done={() => {}} />
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="fleet">
+        {groups.map(({ m, rows }) => {
+          return (
+            <article className="panel device" key={m.id}>
+              <h2>
+                <Icon name={m.os === "darwin" ? "laptop" : "server"} size={21} />
+                {m.name}
+                {m.connection === "offline" && <small>Offline</small>}
+              </h2>
+              {m.openCode.error && <p className="pad warning">{m.openCode.error.message}</p>}
+              {!rows.length && !m.openCode.error && (
+                <p className="pad">
+                  {m.logins.length
+                    ? "No active accounts"
+                    : "Sign in to a provider in OpenCode, then refresh usage."}
+                </p>
+              )}
+              {rows.map((row) => (
+                <Active key={row.p} {...row} choose={() => choose({ machine: m.id, p: row.p })} />
+              ))}
+            </article>
+          );
+        })}
+      </div>
+      {other.length > 0 && (
+        <section>
+          <h2>
+            Other accounts <span>{other.length}</span>
+          </h2>
+          <div className="spare">
+            {other.map((s) => (
+              <div className="panel" key={s.id}>
+                <button className="account-row" onClick={() => open(s.id)} aria-haspopup="dialog">
+                  <AccountRow s={s} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {target && machine && (
+        <Chooser m={machine} p={target.p} open={open} done={close} close={close} />
+      )}
+      {selected && <Detail s={selected} close={() => open(undefined)} done={close} />}
+    </>
+  );
 }

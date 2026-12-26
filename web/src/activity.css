@@ -1,0 +1,226 @@
+.activity-summary {
+  padding-block: 21px;
+  gap: 16px;
+}
+.totals {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 1fr;
+  align-items: end;
+  gap: 12px;
+}
+.totals b {
+  font-size: 1.45rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.totals > div:first-child b {
+  font-size: clamp(1.9rem, 3vw, 2.55rem);
+  font-weight: 720;
+  line-height: 1.15;
+  letter-spacing: -0.045em;
+}
+.totals > div + div {
+  border-inline-start: 1px solid var(--edge);
+  padding-inline-start: clamp(12px, 3vw, 32px);
+}
+.chart-reading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  padding-block: 13px;
+  border-top: 1px solid var(--edge);
+}
+.chart-reading b {
+  color: var(--accent);
+  font-weight: 650;
+}
+.chart {
+  height: 140px;
+  position: relative;
+  display: flex;
+  background: repeating-linear-gradient(0deg, var(--edge) 0 1px, transparent 1px 25%);
+}
+.chart div {
+  flex: 1;
+  display: grid;
+  justify-items: center;
+}
+.chart div span {
+  width: min(68%, 54px);
+}
+.chart i {
+  display: block;
+  height: 100%;
+  border-radius: 4px 4px 0 0;
+  transform-origin: bottom;
+  background: color-mix(in srgb, var(--muted) 56%, var(--sheet));
+}
+.chart div[data-current="true"] i {
+  background: var(--blue);
+}
+.chart div[data-current="true"] {
+  background: color-mix(in srgb, var(--blue) 6%, transparent);
+  border-radius: 6px 6px 0 0;
+}
+.chart:has(> div:nth-child(7):last-of-type) div span {
+  mask: repeating-linear-gradient(104deg, black 0 4px, transparent 4px 6px);
+}
+.chart input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: crosshair;
+  margin: 0;
+  padding: 0;
+}
+.chart:has(:focus-visible) {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
+}
+.chart + .line {
+  margin-top: 7px;
+}
+.estimate {
+  font-size: 0.87rem;
+}
+.breakdown .source {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.source .mark {
+  background: var(--raised);
+  color: var(--muted);
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  box-shadow: none;
+}
+.source .mark svg {
+  width: 18px;
+}
+.breakdown th:first-child {
+  width: 30%;
+  padding-inline-start: 18px;
+}
+.breakdown :is(th, td):last-child {
+  padding-inline-end: 18px;
+}
+.breakdown th:nth-child(2) {
+  width: 22%;
+}
+.breakdown thead th {
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+.breakdown tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.share {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+@media (width >= 44em) {
+  .share-value {
+    display: inline-block;
+    width: 56px;
+  }
+}
+.share-bar {
+  display: inline-block;
+  vertical-align: middle;
+  height: 10px;
+  transform: skew(-14deg);
+  width: calc(100% - 66px);
+  margin-right: 10px;
+  background: var(--track);
+  mask: repeating-linear-gradient(90deg, black 0 4px, transparent 4px 6px);
+}
+.share-bar i {
+  display: block;
+  background: var(--muted);
+  height: 100%;
+  transform-origin: left;
+}
+.mobile-label {
+  display: none;
+}
+@media (width < 44em) {
+  .activity-summary {
+    padding-block: 15px;
+    gap: 12px;
+  }
+  .totals {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .totals > div:first-child {
+    grid-column: 1/-1;
+  }
+  .totals > div:nth-child(2) {
+    border: 0;
+    padding: 0;
+  }
+  .totals b {
+    font-size: 1.2rem;
+  }
+  .chart {
+    height: 110px;
+  }
+  .breakdown,
+  .breakdown tbody {
+    display: block;
+  }
+  .breakdown thead {
+    display: none;
+  }
+  .breakdown tbody tr {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr 1fr;
+    gap: 8px 4px;
+    padding: 12px 14px;
+    align-items: center;
+  }
+  .breakdown tr + tr {
+    border-top: 1px solid var(--edge);
+  }
+  .breakdown tbody :is(td, th):nth-child(n) {
+    font-size: 0.9rem;
+    border: 0;
+    width: auto;
+    padding: 0;
+  }
+  .breakdown tbody th {
+    grid-column: span 2;
+  }
+  .breakdown tbody td:nth-child(3) {
+    text-align: start;
+  }
+  .breakdown .mobile-label {
+    display: block;
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+  .breakdown .share .mobile-label {
+    display: inline;
+  }
+  .breakdown tbody .share:nth-child(2) {
+    font-size: 0.8rem;
+  }
+  .breakdown td:not(.share) {
+    font-weight: 600;
+  }
+  .share-bar {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .share-bar i {
+    transition: transform 180ms var(--ease);
+  }
+}

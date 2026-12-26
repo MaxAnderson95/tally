@@ -1,8 +1,8 @@
 .build/
 build/
 web/node_modules/
-web/dist/
-companion/node_modules/
-companion/dist/
-companion/*.tgz
+web/dist/*
+# Go embeds this folder, so it must exist before the web app is built. Vite copies the file from web/public.
+!web/dist/.gitkeep
+plugin/node_modules/
 .DS_Store

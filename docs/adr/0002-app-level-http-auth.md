@@ -1,6 +1,6 @@
 # HTTP requires app-level auth (password, passkeys, bearer token)
 
-**Status:** accepted. Supersedes the "trust loopback and tailnet clients; no login or bearer token" access rule in SPEC section 9.
+**Status:** replaced by [ADR 0003](0003-linked-go-servers.md): every request still needs a credential, but clients get their own token by pairing with a code instead of a shared password or passkey.
 
 ## Context
 
