@@ -75,6 +75,20 @@ paths:
       responses:
         '200': { $ref: '#/components/responses/State' }
         default: { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/profile:
+    put:
+      operationId: setMachineProfile
+      summary: Set a machine's name and icon in every client
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MachineProfile' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        default: { $ref: '#/components/responses/Error' }
   /api/v2/machines/{machineId}/failover/{integration}:
     put:
       operationId: setFailover
@@ -419,13 +433,22 @@ components:
         machines: { type: array, items: { $ref: '#/components/schemas/Machine' } }
         subscriptions: { type: array, items: { $ref: '#/components/schemas/Subscription' } }
         pins: { type: array, items: { type: string }, description: "Subscription IDs a compact display shows, in order." }
+    MachineIcon: { type: string, enum: [laptop, desktop, mini, workstation, server, cloud] }
+    MachineProfile:
+      type: object
+      required: [name, icon]
+      properties:
+        name: { type: string, maxLength: 64, description: Empty to use the machine's default name. }
+        icon: { $ref: '#/components/schemas/MachineIcon' }
     Machine:
       type: object
       additionalProperties: false
-      required: [id, name, os, version, connection, lastSeenAt, problem, openCode, logins, failover]
+      required: [id, name, defaultName, icon, os, version, connection, lastSeenAt, problem, openCode, logins, failover]
       properties:
         id: { type: string }
-        name: { type: string }
+        name: { type: string, description: "The chosen name, or the default one. Not unique." }
+        defaultName: { type: string, description: "TALLY_NAME on that machine, or its hostname." }
+        icon: { $ref: '#/components/schemas/MachineIcon' }
         os: { type: string, description: "darwin, linux, or empty before the first contact." }
         version: { type: string, description: Tally's version on this machine. }
         openCode:

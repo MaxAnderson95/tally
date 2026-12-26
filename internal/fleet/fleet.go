@@ -66,6 +66,7 @@ type Fleet struct {
 
 	mu       sync.Mutex // guards everything below
 	shared   shared
+	profile  api.MachineProfile   // what a person chose; empty fields follow the machine
 	failover map[string]*failover // by integration
 	warmups  map[string]*warmup   // by subscription ID
 	resets   []*reset             // oldest first
@@ -136,7 +137,7 @@ func New(ctx context.Context, cfg Config) (*Fleet, error) {
 		unmoved:  map[string]time.Time{},
 	}
 	for name, value := range map[string]any{"shared": &f.shared, "failover": &f.failover, "warmups": &f.warmups,
-		"resets": &f.resets, "links": &f.links, "machines": &f.seen} {
+		"profile": &f.profile, "resets": &f.resets, "links": &f.links, "machines": &f.seen} {
 		// A damaged file stops the server: guessing could spend a reset twice.
 		if err := store.Read(f.file(name), value); err != nil {
 			return nil, err
@@ -238,6 +239,8 @@ func (f *Fleet) local() api.State {
 	now := f.cfg.Now()
 	m.Connection, m.LastSeenAt = api.ConnectionLocal, &now
 	m.Failover = f.failoverState(m.Logins)
+	complete(m)
+	f.dress(m)
 	for i := range state.Subscriptions {
 		s := &state.Subscriptions[i]
 		if w := f.warmups[s.ID]; w != nil {
@@ -269,6 +272,7 @@ func (f *Fleet) Snapshot() api.State {
 	all := state.Subscriptions
 	for _, r := range reports {
 		m := r.Machine
+		complete(&m)
 		m.Connection, m.LastSeenAt, m.Problem = api.ConnectionOffline, r.LastSeenAt, r.Problem
 		if f.peers[m.ID] != nil {
 			m.Connection, m.LastSeenAt, m.Problem = api.ConnectionOnline, &now, nil

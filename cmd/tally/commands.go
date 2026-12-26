@@ -23,11 +23,11 @@ func state(ctx context.Context) (api.State, error) {
 	return state, json.Unmarshal(answer, &state)
 }
 
-// machine finds one by ID or name; an empty name is the server's own.
+// machine finds one by ID, name or default name; an empty name is the server's own.
 func machine(s api.State, name string) (api.Machine, error) {
 	var found []api.Machine
 	for _, m := range s.Machines {
-		if m.ID == name || strings.EqualFold(m.Name, name) || name == "" && m.ID == s.MachineID {
+		if m.ID == name || strings.EqualFold(m.Name, name) || strings.EqualFold(m.DefaultName, name) || name == "" && m.ID == s.MachineID {
 			found = append(found, m)
 		}
 	}

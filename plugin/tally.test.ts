@@ -191,6 +191,24 @@ describe("tools", () => {
     expect(await run("tally_set_default_account", { account: "Work", machine: "attic" })).toContain("No machine is called")
   })
 
+  test("finds a machine by its chosen or default name, and asks when two share one", async () => {
+    const { tally, calls } = stub()
+    await tools(tally)("tally_set_default_account", { account: "Work", machine: "guhost01" })
+    expect(calls.at(-1)).toMatchObject({ path: "/api/v2/machines/machine_box/active" })
+    const state = fixture()
+    for (const machine of state.machines) machine.name = "Desk"
+    const run = tools({ ...tally, state: async () => state })
+    expect(await run("tally_list_pins", { machine: "desk" })).toBe(
+      'Pins are not available. Several machines are called "desk". Machines: Desk (machine_box), Desk (machine_mac).',
+    )
+  })
+
+  test("says when a new pin has nowhere to go", async () => {
+    expect(await tools()("tally_pin_threads", { threads: ["ses_box"], account: "Work" })).toEndWith(
+      "from its next model request. It has no backups to move to when that account is used up.",
+    )
+  })
+
   test("lists pins on every machine, and only one account's when asked", async () => {
     const run = tools()
     const all = await run("tally_list_pins")

@@ -32,11 +32,33 @@ const (
 	ConnectionOffline Connection = "offline"
 )
 
+// The icons a machine can have.
+const (
+	IconLaptop      = "laptop"
+	IconDesktop     = "desktop"
+	IconMini        = "mini"
+	IconWorkstation = "workstation"
+	IconServer      = "server"
+	IconCloud       = "cloud"
+)
+
+var MachineIcons = []string{IconLaptop, IconDesktop, IconMini, IconWorkstation, IconServer, IconCloud}
+
+// MachineProfile is how a machine appears in every client.
+type MachineProfile struct {
+	// Name is empty to use the machine's DefaultName.
+	Name string `json:"name"`
+	Icon string `json:"icon"`
+}
+
 type Machine struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	OS      string `json:"os"`
-	Version string `json:"version"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// DefaultName is what the machine is called when nobody chose a name.
+	DefaultName string `json:"defaultName"`
+	Icon        string `json:"icon"`
+	OS          string `json:"os"`
+	Version     string `json:"version"`
 	// Connection is how the answering server reaches this machine. An offline
 	// machine shows what it last reported, at LastSeenAt.
 	Connection Connection `json:"connection"`

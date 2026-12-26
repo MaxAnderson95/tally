@@ -43,12 +43,16 @@ const paths = {
   offline: "M3 3l18 18M8 5q7-2 13 2M3 7l1-1M6 11q2-2 5-2M9 15q3-2 6 0M12 19v.1",
   grip: "M8 6h.2M8 12h.2M8 18h.2M15 6h.2M15 12h.2M15 18h.2",
   laptop: "M4 5h16v12H4zM2 19h20",
+  desktop: "M3 4h18v13H3zM8 21h8m-4-4v4",
+  mini: "M5.5 7h13A2.5 2.5 0 0 1 21 9.5v5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 14.5v-5A2.5 2.5 0 0 1 5.5 7M7 12h.1",
+  workstation:
+    "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M7 16h.1m3.9 0h.1m3.9 0h2",
   server: "M3 3h18v7H3zM3 14h18v7H3zM6 7h2m-2 10h2",
+  cloud: "M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9Z",
   Accounts: "M3 4h18v6H3zM3 14h18v6H3zM7 7h1m-1 10h1",
   Activity: "M4 20V10m5 10V4m6 16v-6m5 6V7",
   Machines: "M3 4h13v12H3zM6 20h6m-3-4v4m10-11h3v11h-6v-1",
   refresh: "M20 10a8 8 0 1 0 0 5M20 4v6h-6",
-  system: "M3 4h18v13H3zM8 21h8m-4-4v4",
   dark: "M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z",
   light:
     "M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 1v2m0 18v2M1 12h2m18 0h2M4 4l1.5 1.5m13 13L20 20M4 20l1.5-1.5m13-13L20 4",

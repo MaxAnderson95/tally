@@ -37,7 +37,7 @@ function Theme() {
         } catch {}
       }}
     >
-      <Icon name={themes[index]} />
+      <Icon name={themes[index] === "system" ? "desktop" : themes[index]} />
     </button>
   );
 }

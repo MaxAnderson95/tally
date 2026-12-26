@@ -33,7 +33,7 @@ Tally appears under Login Items in System Settings, where it can be turned off. 
 | --- | --- | --- |
 | `TALLY_LISTEN` | `127.0.0.1:7484` | Address and port to serve on |
 | `TALLY_LOG_FILE` | standard error | A file to log to instead, in the state directory unless the path is absolute |
-| `TALLY_NAME` | the hostname | This machine's name in every client |
+| `TALLY_NAME` | the hostname | This machine's name until a person chooses one in a client |
 | `TALLY_OPENCODE_DB` | OpenCode's own location | OpenCode's credential database |
 | `TALLY_OPENCODE_SERVICE` | `~/.local/state/opencode/service.json` | How to reach OpenCode when switching accounts |
 | `TALLY_STATE_DIR` | `~/.local/state/tally` | Readings, links, client tokens and the reset journal |

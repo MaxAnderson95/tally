@@ -18,6 +18,52 @@
   padding-inline: 0;
   flex: none;
 }
+.machine-head .quiet:last-child {
+  justify-content: end;
+}
+.machine-head .tools {
+  gap: 18px;
+}
+.machine-icons {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.machine-icons legend {
+  padding: 0;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+.machine-icons label {
+  position: relative;
+  justify-items: center;
+  padding: 12px 6px 10px;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  font-size: 0.86rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.machine-icons input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: inherit;
+}
+.machine-icons label:has(:checked) {
+  color: var(--accent);
+  background: var(--wash);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.machine-icons label:has(:focus-visible) {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
 .connection,
 .rule-state span,
 .advice,

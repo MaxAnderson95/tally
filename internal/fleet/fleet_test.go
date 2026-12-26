@@ -247,6 +247,40 @@ func TestLinkedMachinesShareSubscriptionsAndCommands(t *testing.T) {
 	}
 }
 
+func TestNameAndIconFollowTheMachineEverywhere(t *testing.T) {
+	a, b, p := pair(t)
+	looks := func(name, icon string) func(api.State) bool {
+		return func(s api.State) bool {
+			i := slices.IndexFunc(s.Machines, func(m api.Machine) bool { return m.ID == b.id })
+			m := s.Machines[i]
+			return m.Name == name && m.Icon == icon && m.DefaultName == "b"
+		}
+	}
+	a.eventually("the defaults", looks("b", "server"))
+
+	// Set for b on a, it shows on both and survives a restart of b.
+	if status, body := a.call("PUT", "/api/v2/machines/machine_b/profile", "owner-token-0123456789", `{"name":" Büro ","icon":"cloud"}`); status != 200 {
+		t.Fatalf("profile answered %d: %s", status, body)
+	}
+	a.eventually("the new looks", looks("Büro", "cloud"))
+	b.stop()
+	b.start(p)
+	b.eventually("the saved looks", looks("Büro", "cloud"))
+	if b.Name() != "Büro" {
+		t.Errorf("b introduces itself as %s", b.Name())
+	}
+
+	if err := b.SetProfile(api.MachineProfile{Icon: "server"}); err != nil {
+		t.Fatal(err)
+	}
+	b.eventually("the defaults again", looks("b", "server"))
+	for _, bad := range []string{strings.Repeat("x", 65), "two\nlines"} {
+		if b.SetProfile(api.MachineProfile{Name: bad, Icon: "server"}) == nil {
+			t.Errorf("accepted the name %q", bad)
+		}
+	}
+}
+
 func TestPartialObservationWinsOverAnotherMachinesReading(t *testing.T) {
 	a, b, _ := pair(t)
 	if err := a.Observe(api.Observation{LoginID: "a-shared", Windows: []api.ObservedWindow{{ID: "session", UsedPercent: 98.5}}}); err != nil {

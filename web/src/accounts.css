@@ -47,30 +47,63 @@ button.account-row {
   max-width: 40%;
   text-align: end;
 }
-.slot:has(.quick) .account-head {
-  padding-right: calc(40% + 8px);
-}
-.slot:has(.quick) .account-head > svg {
-  display: none;
-}
 .urgent-list {
   display: none;
 }
-.slot .quick {
-  position: absolute;
-  top: 16px;
-  right: var(--inset);
-  max-width: calc((100% - 2 * var(--inset)) * 0.4);
+.slot > .account-row {
+  padding-bottom: 12px;
 }
-.quick {
-  min-height: 44px;
+.slot-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  padding: 0 var(--inset) 16px;
+}
+.slot-foot:has(> .facts:only-child:empty) {
+  display: none;
+}
+.another {
+  flex: none;
+  margin-left: auto;
+}
+.name-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.name-line .name {
+  max-width: 100%;
+}
+.use-tag {
+  display: inline-flex;
+  align-items: center;
   gap: 4px;
-  padding-inline: 10px;
-  border: 0;
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 9px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--muted);
+  border: 1px solid var(--edge);
 }
-.quick .name {
-  font-size: inherit;
-  flex: 0 1 auto;
+.use-tag[data-use="active"] {
+  color: var(--sheet);
+  background: var(--in-use);
+  border-color: transparent;
+}
+.use-tag[data-use="pinned"] {
+  color: var(--accent);
+  background: var(--wash);
+  border-color: transparent;
+}
+.spare .panel {
+  background: transparent;
+  box-shadow: none;
 }
 .identity,
 .identity > span:last-child {
@@ -258,10 +291,6 @@ button.inspect {
   .urgent-line strong {
     color: var(--warning);
     white-space: nowrap;
-  }
-  .urgent-line .quick {
-    flex: none;
-    max-width: 40%;
   }
   .fleet,
   .spare {

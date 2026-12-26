@@ -116,6 +116,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v2/machines/{machineId}/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set a machine's name and icon in every client */
+        put: operations["setMachineProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v2/machines/{machineId}/failover/{integration}": {
         parameters: {
             query?: never;
@@ -521,9 +538,20 @@ export interface components {
             /** @description Subscription IDs a compact display shows, in order. */
             pins: string[];
         };
+        /** @enum {string} */
+        MachineIcon: "laptop" | "desktop" | "mini" | "workstation" | "server" | "cloud";
+        MachineProfile: {
+            /** @description Empty to use the machine's default name. */
+            name: string;
+            icon: components["schemas"]["MachineIcon"];
+        };
         Machine: {
             id: string;
+            /** @description The chosen name, or the default one. Not unique. */
             name: string;
+            /** @description TALLY_NAME on that machine, or its hostname. */
+            defaultName: string;
+            icon: components["schemas"]["MachineIcon"];
             /** @description darwin, linux, or empty before the first contact. */
             os: string;
             /** @description Tally's version on this machine. */
@@ -982,6 +1010,25 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SwitchRequest"];
+            };
+        };
+        responses: {
+            200: components["responses"]["State"];
+            default: components["responses"]["Error"];
+        };
+    };
+    setMachineProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machineId: components["parameters"]["machineId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MachineProfile"];
             };
         };
         responses: {

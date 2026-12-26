@@ -37,9 +37,11 @@ function theLogin(state: State, machine: Machine, account: string, provider?: st
 /** The named machine, or every machine with this one first. */
 function machines(state: State, name?: string): Machine[] {
   if (!name) return state.machines.toSorted((a, b) => Number(b.id === state.machineId) - Number(a.id === state.machineId))
-  const machine = state.machines.find((item) => item.id === name || same(item.name, name))
-  if (!machine) throw new Refused(`No machine is called "${name}". Machines: ${state.machines.map((item) => item.name).join(", ")}.`)
-  return [machine]
+  const matches = state.machines.filter((item) => item.id === name || same(item.name, name) || same(item.defaultName, name))
+  if (matches.length === 1) return matches
+  throw new Refused(
+    `${matches.length ? "Several machines are" : "No machine is"} called "${name}". Machines: ${state.machines.map((item) => `${item.name} (${item.id})`).join(", ")}.`,
+  )
 }
 
 async function setDefault(tally: Tally, account: string, provider?: string, name?: string): Promise<string> {
@@ -101,7 +103,7 @@ const pin = (tally: Tally, input: { threads: string[]; account: string; backups?
     const backups = (input.backups ?? []).map((account) => theLogin(state, machine, account, login.integration))
     await tally.pinThread(machine.id, thread, login.integration, login.id, backups.map(({ id }) => id))
     const then = backups.length ? `, then ${backups.map(({ label }) => `"${label}"`).join(", ")}` : ""
-    return `uses the ${login.integration} account "${login.label}"${then} on ${machine.name}, from its next model request.`
+    return `uses the ${login.integration} account "${login.label}"${then} on ${machine.name}, from its next model request.${backups.length ? "" : " It has no backups to move to when that account is used up."}`
   })
 
 const unpin = (tally: Tally, input: { threads: string[]; provider?: string; machine?: string }) =>

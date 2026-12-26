@@ -1,5 +1,12 @@
 import { useEffect, useState, useRef } from "react";
-import { api, type Access, type Client, type Machine, type Integration } from "./api";
+import {
+  api,
+  type Access,
+  type Client,
+  type Machine,
+  type MachineIcon,
+  type Integration,
+} from "./api";
 import { Age, Icon, Modal, exact, useSession } from "./ui";
 import { Mark, Name } from "./Accounts";
 import { connection, integrations } from "./connections";
@@ -145,7 +152,11 @@ function Rule({ m, p }: { m: Machine; p: Integration }) {
                       const r = x.getBoundingClientRect();
                       return r.y + r.height / 2;
                     });
-                    drag.current = { start: e.clientY, top: centers[i], centers };
+                    drag.current = {
+                      start: e.clientY,
+                      top: centers[i],
+                      centers,
+                    };
                     e.currentTarget.setPointerCapture(e.pointerId);
                     row.classList.add("dragging");
                   }}
@@ -242,7 +253,11 @@ function Rule({ m, p }: { m: Machine; p: Integration }) {
           onClick={() =>
             void run(
               () =>
-                api.setFailover(m.id, p, { enabled: on, thresholdPercent: +limit, loginIds: ids }),
+                api.setFailover(m.id, p, {
+                  enabled: on,
+                  thresholdPercent: +limit,
+                  loginIds: ids,
+                }),
               "Failover saved",
             )
           }
@@ -253,16 +268,69 @@ function Rule({ m, p }: { m: Machine; p: Integration }) {
     </details>
   );
 }
+const icons: Record<MachineIcon, string> = {
+  laptop: "Laptop",
+  desktop: "Desktop",
+  mini: "Mini PC",
+  workstation: "Workstation",
+  server: "Server",
+  cloud: "Cloud",
+};
+function Profile({ m, close }: { m: Machine; close: () => void }) {
+  const { locked, run } = useSession();
+  const [name, edit] = useState(m.name === m.defaultName ? "" : m.name);
+  const [icon, pick] = useState(m.icon);
+  return (
+    <Modal title="Name and icon" subtitle={m.name} close={close}>
+      <form
+        className="stack"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (
+            !locked &&
+            (await run(() => api.setMachineProfile(m.id, { name, icon }), "Machine saved"))
+          )
+            close();
+        }}
+      >
+        <label>
+          Name
+          <input
+            maxLength={64}
+            placeholder={m.defaultName}
+            value={name}
+            onChange={(e) => edit(e.target.value)}
+          />
+          <small>Leave it empty to use {m.defaultName}.</small>
+        </label>
+        <fieldset className="machine-icons">
+          <legend>Icon</legend>
+          {(Object.keys(icons) as MachineIcon[]).map((kind) => (
+            <label key={kind}>
+              <input type="radio" name="icon" checked={icon === kind} onChange={() => pick(kind)} />
+              <Icon name={kind} size={24} />
+              {icons[kind]}
+            </label>
+          ))}
+        </fieldset>
+        <button className="primary" disabled={locked}>
+          Save
+        </button>
+      </form>
+    </Modal>
+  );
+}
 function MachineRow({ m }: { m: Machine }) {
   const { run, locked } = useSession();
   const [ask, set] = useState(false);
+  const [editing, edit] = useState(false);
   const available = integrations.filter((p) => m.logins.some((l) => l.integration === p));
   const offline = m.connection === "offline";
   return (
     <article className="panel">
       <div className="machine-head">
         <div className="line">
-          <Icon name={m.os === "darwin" ? "laptop" : "server"} size={22} />
+          <Icon name={m.icon} size={22} />
           <h2 className="grow">{m.name}</h2>
           <span className="connection" data-offline={offline}>
             <Icon name={offline ? "offline" : "connected"} size={17} />
@@ -272,6 +340,7 @@ function MachineRow({ m }: { m: Machine }) {
         <div className="line">
           <small>
             {[
+              m.name !== m.defaultName && m.defaultName,
               m.os === "darwin" ? "macOS" : m.os === "linux" ? "Linux" : m.os,
               m.version && `Tally ${m.version}`,
               m.connection === "local" && "This server",
@@ -279,11 +348,21 @@ function MachineRow({ m }: { m: Machine }) {
               .filter(Boolean)
               .join(" / ")}
           </small>
-          {m.connection !== "local" && (
-            <button className="quiet" disabled={locked} onClick={() => set(true)}>
-              Unlink
+          <div className="tools">
+            <button
+              className="quiet"
+              aria-label={`Edit the name and icon of ${m.name}`}
+              disabled={locked || offline}
+              onClick={() => edit(true)}
+            >
+              Edit
             </button>
-          )}
+            {m.connection !== "local" && (
+              <button className="quiet" disabled={locked} onClick={() => set(true)}>
+                Unlink
+              </button>
+            )}
+          </div>
         </div>
         {offline && <small>Last seen: {m.lastSeenAt ? <Age at={m.lastSeenAt} /> : "Never"}</small>}
         {m.problem && <p>{m.problem.message}</p>}
@@ -303,6 +382,7 @@ function MachineRow({ m }: { m: Machine }) {
       ) : (
         <p className="pad">No logins reported</p>
       )}
+      {editing && <Profile m={m} close={() => edit(false)} />}
       {ask && (
         <Modal title={`Unlink ${m.name}?`} close={() => set(false)}>
           <p>
@@ -472,7 +552,7 @@ export function Machines() {
               <div className="line pad" key={c.id}>
                 <div>
                   <b>
-                    {c.name}
+                    {state.machines.find((m) => m.id === c.machineId)?.name ?? c.name}
                     {c.id === client.id && " (this browser)"}
                   </b>
                   <small>

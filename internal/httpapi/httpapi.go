@@ -122,6 +122,9 @@ func (s *server) machineRoutes() http.Handler {
 	routes.HandleFunc("POST "+prefix+"active", command(func(r *http.Request, body api.SwitchRequest) error {
 		return f.Switch(r.Context(), body.LoginID)
 	}))
+	routes.HandleFunc("PUT "+prefix+"profile", command(func(_ *http.Request, body api.MachineProfile) error {
+		return f.SetProfile(body)
+	}))
 	routes.HandleFunc("PUT "+prefix+"failover/{integration}", command(func(r *http.Request, body api.FailoverSettings) error {
 		return f.SetFailover(r.PathValue("integration"), body)
 	}))
@@ -253,7 +256,7 @@ func (s *server) pair(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	result := api.PairResponse{ClientID: client.ID, Access: client.Access, MachineID: s.machine.ID, MachineName: s.machine.Name}
+	result := api.PairResponse{ClientID: client.ID, Access: client.Access, MachineID: s.machine.ID, MachineName: s.fleet.Name()}
 	if body.Cookie {
 		http.SetCookie(w, sessionCookie(r, secret, int(cookieAge.Seconds())))
 	} else {
