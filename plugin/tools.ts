@@ -233,7 +233,7 @@ export function addTools(tools: ToolEditor, tally: Tally, accounts: Accounts) {
     description: [
       "Make threads and their subagents use one account, whichever is the default, starting with the next model request. Replaces their earlier pin for that provider, backups included.",
       "T3 Code delegates on the same machine use it too, unless they have their own pin.",
-      "Backups are tried in order when the account is used up. A thread leaves an account with extra usage on before it bills, for the default account when no backup has usage left.",
+      "Backups are tried in order when the account is used up, and the thread returns to a better one after its reset. A thread leaves an account with extra usage on before it bills, for the default account when no backup has usage left.",
       PERMISSION,
     ].join(" "),
     input: {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -15,8 +16,9 @@ import (
 // The root session's metadata holds a thread's pins. The first key's shape,
 // { integration: credential ID }, is shared with the plugins that read it.
 const (
-	pinsKey    = "sessionAccount"
-	backupsKey = "tallyBackupAccounts"
+	pinsKey      = "sessionAccount"
+	backupsKey   = "tallyBackupAccounts"
+	preferredKey = "tallyPreferredAccounts"
 )
 
 // ReadThreadPins returns every thread's pins, most recently active first. A
@@ -29,26 +31,37 @@ func ReadThreadPins(ctx context.Context, path, t3 string) ([]api.ThreadPin, erro
 	}
 	defer db.Close()
 	rows, err := db.QueryContext(ctx, `
-SELECT s.id, coalesce(s.title, ''), coalesce((SELECT max(m.time_created) FROM session_message m WHERE m.session_id = s.id), s.time_created) AS active, s.time_archived IS NOT NULL, p.key, p.value, json_extract(s.metadata, '$.`+backupsKey+`')
-FROM session_v2 s, json_each(s.metadata, '$.`+pinsKey+`') p
-WHERE s.parent_id IS NULL AND p.type = 'text'
-ORDER BY active DESC, s.id, p.key`)
+SELECT s.id, coalesce(s.title, ''), coalesce((SELECT max(m.time_created) FROM session_message m WHERE m.session_id = s.id), s.time_created) AS active, s.time_archived IS NOT NULL,
+  json_extract(s.metadata, '$.`+pinsKey+`') AS pins, json_extract(s.metadata, '$.`+backupsKey+`'), json_extract(s.metadata, '$.`+preferredKey+`') AS preferred
+FROM session_v2 s
+WHERE s.parent_id IS NULL AND (pins IS NOT NULL OR preferred IS NOT NULL)
+ORDER BY active DESC, s.id`)
 	if err != nil {
 		return nil, readFault(err, "This OpenCode version stores threads in a way Tally does not understand.")
 	}
 	defer rows.Close()
 	pins := []api.ThreadPin{}
 	for rows.Next() {
-		pin := api.ThreadPin{}
+		thread := api.ThreadPin{}
 		var active int64
-		var saved sql.NullString
-		if err := rows.Scan(&pin.SessionID, &pin.Title, &active, &pin.Archived, &pin.Integration, &pin.LoginID, &saved); err != nil {
+		var savedPins, savedBackups, savedPreferred sql.NullString
+		if err := rows.Scan(&thread.SessionID, &thread.Title, &active, &thread.Archived, &savedPins, &savedBackups, &savedPreferred); err != nil {
 			return nil, readFault(err, "")
 		}
-		var backups map[string][]string
-		_ = json.Unmarshal([]byte(saved.String), &backups)
-		pin.ActiveAt, pin.BackupLoginIDs = time.UnixMilli(active).UTC(), append([]string{}, backups[pin.Integration]...)
-		pins = append(pins, pin)
+		thread.ActiveAt = time.UnixMilli(active).UTC()
+		logins, backups, preferred := byIntegration[any](savedPins), byIntegration[[]string](savedBackups), byIntegration[[]string](savedPreferred)
+		integrations := slices.AppendSeq(slices.Collect(maps.Keys(logins)), maps.Keys(preferred))
+		slices.Sort(integrations)
+		for _, integration := range slices.Compact(integrations) {
+			pin := thread
+			pin.Integration = integration
+			pin.LoginID, _ = logins[integration].(string)
+			pin.BackupLoginIDs = append([]string{}, backups[integration]...)
+			pin.PreferredLoginIDs = append([]string{}, preferred[integration]...)
+			if pin.LoginID != "" || len(pin.PreferredLoginIDs) > 0 {
+				pins = append(pins, pin)
+			}
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, readFault(err, "")
@@ -68,6 +81,13 @@ ORDER BY active DESC, s.id, p.key`)
 		}
 	}
 	return pins, nil
+}
+
+// byIntegration reads one of the metadata's maps. Anything else counts as empty.
+func byIntegration[T any](saved sql.NullString) map[string]T {
+	var values map[string]T
+	_ = json.Unmarshal([]byte(saved.String), &values)
+	return values
 }
 
 // FindThread returns the root session of a thread, given the ID of any of its
@@ -138,9 +158,10 @@ WHERE provider = 'opencode' AND session IS NOT NULL ORDER BY json_extract(payloa
 }
 
 // SetThreadPin pins a root session through the local service, so that a running
-// thread notices, or unpins it when the pin has no login. With from, it changes
-// nothing unless the thread is still pinned to that login.
-func SetThreadPin(ctx context.Context, servicePath string, pin api.ThreadPin, from string) error {
+// thread notices. A pin without a login leaves the thread on the active account,
+// until it returns to a preferred login if the pin has any. With from, it
+// changes nothing unless the thread still has that pin.
+func SetThreadPin(ctx context.Context, servicePath string, pin api.ThreadPin, from *api.ThreadPin) error {
 	send, err := connect(ctx, servicePath)
 	if err != nil {
 		return err
@@ -174,22 +195,33 @@ func SetThreadPin(ctx context.Context, servicePath string, pin api.ThreadPin, fr
 		metadata[key] = values
 		return values
 	}
-	pins, backups := entries(pinsKey), entries(backupsKey)
-	if from != "" && pins[pin.Integration] != from {
-		return nil
+	pins, backups, preferred := entries(pinsKey), entries(backupsKey), entries(preferredKey)
+	if from != nil {
+		login, _ := pins[pin.Integration].(string)
+		same := func(saved any, ids []string) bool {
+			list, _ := saved.([]any)
+			return slices.EqualFunc(list, ids, func(a any, b string) bool { return a == b })
+		}
+		if login != from.LoginID || !same(backups[pin.Integration], from.BackupLoginIDs) || !same(preferred[pin.Integration], from.PreferredLoginIDs) {
+			return nil
+		}
 	}
-	if pin.LoginID == "" && pins[pin.Integration] == nil && backups[pin.Integration] == nil {
+	if pin.LoginID == "" && pins[pin.Integration] == nil && backups[pin.Integration] == nil && preferred[pin.Integration] == nil {
 		return nil
 	}
 	delete(pins, pin.Integration)
 	delete(backups, pin.Integration)
+	delete(preferred, pin.Integration)
 	if pin.LoginID != "" {
 		pins[pin.Integration] = pin.LoginID
-		if len(pin.BackupLoginIDs) > 0 {
-			backups[pin.Integration] = pin.BackupLoginIDs
-		}
 	}
-	for key, values := range map[string]map[string]any{pinsKey: pins, backupsKey: backups} {
+	if len(pin.BackupLoginIDs) > 0 {
+		backups[pin.Integration] = pin.BackupLoginIDs
+	}
+	if len(pin.PreferredLoginIDs) > 0 {
+		preferred[pin.Integration] = pin.PreferredLoginIDs
+	}
+	for key, values := range map[string]map[string]any{pinsKey: pins, backupsKey: backups, preferredKey: preferred} {
 		if len(values) == 0 {
 			delete(metadata, key)
 		}

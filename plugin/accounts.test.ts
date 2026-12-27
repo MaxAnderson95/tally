@@ -199,7 +199,119 @@ describe("accounts", () => {
       tallyBackupAccounts: { anthropic: ["cred_work"] },
     }
     expect(await accounts.fallBack("root", "anthropic", home, "is out of usage")).toBe(true)
+    // Personal still seems to have allowance, so the server would send the thread straight back to it.
+    expect(sessions.get("root")?.metadata).toEqual({ tallyPreferredAccounts: { anthropic: ["cred_work"] } })
+    expect(await accounts.pinned("root", "anthropic")).toBeUndefined()
+    await accounts.set("root", "anthropic", null)
     expect(sessions.get("root")?.metadata).toEqual({})
+  })
+
+  test("keeps used-up accounts in order, so the thread can return to them", async () => {
+    const { accounts, sessions, integration } = harness({ left: { cred_home: 2, cred_third: 3, cred_work: 50 } })
+    integration.connections.push(third as never)
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_third", "cred_api"] },
+    }
+    await accounts.fallBack("root", "anthropic", home, "is out of usage")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_api" },
+      tallyPreferredAccounts: { anthropic: ["cred_home", "cred_third"] },
+    })
+    await accounts.fallBack("root", "anthropic", api, "is out of credit")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_work" },
+      tallyPreferredAccounts: { anthropic: ["cred_home", "cred_third"] },
+    })
+  })
+
+  test("keeps the order when it falls back to a default that is in it", async () => {
+    const { accounts, sessions } = harness({ left: { cred_work: 0, cred_home: 0 } })
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyPreferredAccounts: { anthropic: ["cred_work"] },
+    }
+    await accounts.fallBack("root", "anthropic", home, "is out of usage")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_work" },
+      tallyBackupAccounts: { anthropic: ["cred_home"] },
+    })
+  })
+
+  test("returns to a preferred account that has usage again before it takes an API key", async () => {
+    const move = async (left?: Record<string, number>) => {
+      const { accounts, sessions, notices } = harness({ left })
+      sessions.get("root")!.metadata = {
+        sessionAccount: { anthropic: "cred_home" },
+        tallyBackupAccounts: { anthropic: ["cred_api"] },
+        tallyPreferredAccounts: { anthropic: ["cred_work"] },
+      }
+      await accounts.fallBack("root", "anthropic", home, "is out of usage")
+      return { notice: notices[0]?.description, ...sessions.get("root")?.metadata } as Record<string, unknown>
+    }
+    expect(await move({ cred_work: 100, cred_home: 0 })).toEqual({
+      sessionAccount: { anthropic: "cred_work" },
+      tallyBackupAccounts: { anthropic: ["cred_home", "cred_api"] },
+      notice: 'Anthropic account "Personal" is out of usage. This thread now uses "Work" again.',
+    })
+    // Without a reading well above the threshold, the account it left is still used up.
+    const onKey = { sessionAccount: { anthropic: "cred_api" }, tallyPreferredAccounts: { anthropic: ["cred_work", "cred_home"] } }
+    expect(await move({ cred_work: 12, cred_home: 0 })).toMatchObject(onKey)
+    expect(await move()).toMatchObject({ ...onKey, tallyPreferredAccounts: { anthropic: ["cred_work"] } })
+  })
+
+  test("uses an API key that is ahead of the account in the order", async () => {
+    const { accounts, sessions } = harness({ left: { cred_work: 0, cred_home: 0 } })
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyPreferredAccounts: { anthropic: ["cred_work", "cred_api"] },
+    }
+    await accounts.fallBack("root", "anthropic", home, "is out of usage")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_api" },
+      tallyBackupAccounts: { anthropic: ["cred_home"] },
+      tallyPreferredAccounts: { anthropic: ["cred_work"] },
+    })
+  })
+
+  test("keeps a skipped API key in its place", async () => {
+    const { accounts, sessions, integration } = harness({ left: { cred_home: 0, cred_third: 50 } })
+    integration.connections.push(third as never)
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_api", "cred_third"] },
+    }
+    await accounts.fallBack("root", "anthropic", home, "is out of usage")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_third" },
+      tallyPreferredAccounts: { anthropic: ["cred_home", "cred_api"] },
+    })
+  })
+
+  test("lets the thread leave an API key it took when the first account was removed", async () => {
+    const { accounts, sessions } = harness({ left: { cred_home: 0 } })
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_gone" },
+      tallyBackupAccounts: { anthropic: ["cred_api", "cred_home"] },
+    }
+    expect((await accounts.pinned("root", "anthropic"))?.connection.label).toBe("API")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_api" },
+      tallyPreferredAccounts: { anthropic: ["cred_home"] },
+    })
+  })
+
+  test("respects a pin that a person replaced while it was choosing", async () => {
+    const { accounts, sessions, integration } = harness({ left: { cred_home: 0, cred_third: 50 } })
+    integration.connections.push(third as never)
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_third"] },
+    }
+    const moved = accounts.fallBack("root", "anthropic", home, "is out of usage")
+    await accounts.set("root", "anthropic", "cred_home")
+    expect(await moved).toBe(true)
+    expect(sessions.get("root")?.metadata?.sessionAccount).toBeUndefined()
   })
 
   test("falls back when the default changes to a different kind of login", async () => {

@@ -180,7 +180,7 @@ export interface paths {
         get?: never;
         /**
          * Pin a thread to an account
-         * @description Applies from the thread's next model request and replaces its earlier pin for the integration, backups included. When the pinned account is used up, the thread moves to the first backup with allowance, and that account becomes the last backup. An account that would bill beyond its plan is left for the active account when no backup can take over.
+         * @description Applies from the thread's next model request and replaces its earlier pin for the integration, backups included. When the pinned account is used up, the thread moves to the first backup with allowance, and it returns once an account it left has allowance again. An account that would bill beyond its plan is left for the active account when no backup can take over.
          */
         put: operations["pinThread"];
         post?: never;
@@ -579,10 +579,12 @@ export interface components {
             t3ThreadId: string | null;
             title: string;
             integration: string;
-            /** @description The login may no longer exist. */
+            /** @description The login may no longer exist. Empty while every account of the pin is used up and the thread follows the active one. */
             loginId: string;
             /** @description Where the thread goes when its account is used up, best first. */
             backupLoginIds: string[];
+            /** @description The accounts the thread left because they were used up, best first. It returns to one that has allowance again. Absent from servers before 0.11. */
+            preferredLoginIds?: string[];
             /**
              * Format: date-time
              * @description The time of the thread's last message.
@@ -598,14 +600,14 @@ export interface components {
             enabled: boolean;
             /** @description Remaining allowance at which an account counts as used up. Pinned threads use it too, whether or not failover is on. */
             thresholdPercent: number;
-            /** @description The accounts it may switch to, best first. */
+            /** @description The accounts it may switch to, best first. After a switch it returns to a better one that has allowance again, but never leaves an account a person chose until that is used up. */
             loginIds: string[];
         };
         Failover: {
             enabled: boolean;
             /** @description Remaining allowance at which an account counts as used up. Pinned threads use it too, whether or not failover is on. */
             thresholdPercent: number;
-            /** @description The accounts it may switch to, best first. */
+            /** @description The accounts it may switch to, best first. After a switch it returns to a better one that has allowance again, but never leaves an account a person chose until that is used up. */
             loginIds: string[];
             integration: string;
             /** @description The account it would switch to now. Null when failover is off, no listed account has allowance, or the active account is an API key. */

@@ -123,7 +123,7 @@ paths:
       operationId: pinThread
       summary: Pin a thread to an account
       description: >-
-        Applies from the thread's next model request and replaces its earlier pin for the integration, backups included. When the pinned account is used up, the thread moves to the first backup with allowance, and that account becomes the last backup. An account that would bill beyond its plan is left for the active account when no backup can take over.
+        Applies from the thread's next model request and replaces its earlier pin for the integration, backups included. When the pinned account is used up, the thread moves to the first backup with allowance, and it returns once an account it left has allowance again. An account that would bill beyond its plan is left for the active account when no backup can take over.
       parameters:
         - { $ref: '#/components/parameters/machineId' }
         - { $ref: '#/components/parameters/threadId' }
@@ -478,8 +478,9 @@ components:
         t3ThreadId: { type: string, nullable: true, description: The T3 Code thread that runs the session. }
         title: { type: string }
         integration: { type: string }
-        loginId: { type: string, description: The login may no longer exist. }
+        loginId: { type: string, description: "The login may no longer exist. Empty while every account of the pin is used up and the thread follows the active one." }
         backupLoginIds: { type: array, items: { type: string }, description: "Where the thread goes when its account is used up, best first." }
+        preferredLoginIds: { type: array, items: { type: string }, description: "The accounts the thread left because they were used up, best first. It returns to one that has allowance again. Absent from servers before 0.11." }
         activeAt: { type: string, format: date-time, description: The time of the thread's last message. }
         archived: { type: boolean }
     ThreadPinRequest:
@@ -494,7 +495,7 @@ components:
       properties: &failoverSettings
         enabled: { type: boolean }
         thresholdPercent: { type: number, minimum: 0, maximum: 50, description: "Remaining allowance at which an account counts as used up. Pinned threads use it too, whether or not failover is on." }
-        loginIds: { type: array, items: { type: string }, description: "The accounts it may switch to, best first." }
+        loginIds: { type: array, items: { type: string }, description: "The accounts it may switch to, best first. After a switch it returns to a better one that has allowance again, but never leaves an account a person chose until that is used up." }
     Failover:
       type: object
       additionalProperties: false

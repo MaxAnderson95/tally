@@ -16,13 +16,17 @@ const (
 	defaultThreshold = 2
 	// failoverPause keeps a failed or fresh switch from repeating at once.
 	failoverPause = time.Minute
+	// returnMargin is how far above the threshold an account must be before
+	// Tally goes back to it. A reset passes it easily, while two readings of one
+	// limit can differ by a fraction of a percent.
+	returnMargin = 5
 )
 
 type failover struct {
 	api.FailoverSettings
 	Last *api.FailoverSwitch `json:"last"`
 	// Chosen is the login Tally switched to, until another one is active. A
-	// login a person chose is never left for a subscription.
+	// login a person chose is left only when it is used up.
 	Chosen string `json:"chosen"`
 
 	problem *api.Fault
@@ -158,33 +162,33 @@ func (f *Fleet) runFailover(ctx context.Context) {
 
 const noTarget = "failover_no_target"
 
-// decide returns the login to switch to, or none. It leaves an API key that it
-// chose itself as soon as a subscription has allowance again, because a key
-// bills for every token.
+// decide returns the login to switch to, or none. A used-up login is left for
+// the first one listed that has allowance. A login that Tally chose itself is
+// also left for a subscription listed ahead of it that has allowance again, or
+// for any listed one when it is an API key, because a key bills for every token.
 func decide(state api.State, integration string, rule failover) (from, to, reason string, problem *api.Fault) {
 	logins := state.Machines[0].Logins
 	active, current, ok := activeIn(state, logins, integration)
 	if !ok {
 		return "", "", "", nil
 	}
-	onKey := current.Kind == api.KindAPIKey
-	if onKey {
-		if rule.Chosen != active.ID {
-			return "", "", "", nil
+	if label := usedUp(current, rule.ThresholdPercent); label != "" {
+		if to, ok := target(state, logins, active, rule.LoginIDs, rule.ThresholdPercent, ""); ok {
+			return active.ID, to.ID, fmt.Sprintf("%s limit of %s reached %g%% remaining or less.", label, active.Label, rule.ThresholdPercent), nil
 		}
-		reason = "A subscription has allowance again."
-	} else if label := usedUp(current, rule.ThresholdPercent); label != "" {
-		reason = fmt.Sprintf("%s limit of %s reached %g%% remaining or less.", label, active.Label, rule.ThresholdPercent)
-	} else {
+		return "", "", "", &api.Fault{Code: noTarget, Message: active.Label + " is nearly used up, and no account in the list has allowance left."}
+	}
+	if rule.Chosen != active.ID {
 		return "", "", "", nil
 	}
-	if to := target(state, logins, active, onKey, rule.FailoverSettings); to != "" {
-		return active.ID, to, reason, nil
+	preferred := rule.LoginIDs
+	if i := slices.Index(preferred, active.ID); i >= 0 && current.Kind != api.KindAPIKey {
+		preferred = preferred[:i]
 	}
-	if onKey {
-		return "", "", "", nil
+	if to, ok := target(state, logins, active, preferred, rule.ThresholdPercent+returnMargin, api.KindSubscription); ok {
+		return active.ID, to.ID, to.Label + " has allowance again.", nil
 	}
-	return "", "", "", &api.Fault{Code: noTarget, Message: active.Label + " is nearly used up, and no account in the list has allowance left."}
+	return "", "", "", nil
 }
 
 // setNext fills in where each machine's failover would go now.
@@ -198,8 +202,8 @@ func setNext(state api.State) {
 			if !ok || !rule.Enabled || current.Kind == api.KindAPIKey {
 				continue
 			}
-			if to := target(state, m.Logins, active, false, rule.FailoverSettings); to != "" {
-				rule.NextLoginID = &to
+			if to, ok := target(state, m.Logins, active, rule.LoginIDs, rule.ThresholdPercent, ""); ok {
+				rule.NextLoginID = &to.ID
 			}
 		}
 		state.Machines[i].Failover = rules
@@ -216,19 +220,19 @@ func activeIn(state api.State, logins []api.Login, integration string) (api.Logi
 	return api.Login{}, api.Subscription{}, false
 }
 
-// target returns the first listed login that failover may use, or none. From
-// an API key it goes only to a subscription.
-func target(state api.State, logins []api.Login, active api.Login, onKey bool, rule api.FailoverSettings) string {
-	for _, id := range rule.LoginIDs {
+// target returns the first of the logins with these IDs that can replace the
+// active one. With a kind, others are skipped.
+func target(state api.State, logins []api.Login, active api.Login, ids []string, threshold float64, kind api.Kind) (api.Login, bool) {
+	for _, id := range ids {
 		i := slices.IndexFunc(logins, func(l api.Login) bool { return l.ID == id })
 		if i < 0 {
 			continue
 		}
-		if s, ok := takesOver(state, logins[i], active, rule.ThresholdPercent); ok && (!onKey || s.Kind == api.KindSubscription) {
-			return id
+		if s, ok := takesOver(state, logins[i], active, threshold); ok && (kind == "" || s.Kind == kind) {
+			return logins[i], true
 		}
 	}
-	return ""
+	return api.Login{}, false
 }
 
 // takesOver reports whether a login has allowance to replace another one.

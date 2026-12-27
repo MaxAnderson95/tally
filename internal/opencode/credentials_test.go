@@ -2,6 +2,7 @@ package opencode_test
 
 import (
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -66,5 +67,29 @@ func TestReadCredentialsFaults(t *testing.T) {
 		if !errors.As(err, &fault) || fault.Code != code {
 			t.Errorf("%s: got %v, want %s", path, err, code)
 		}
+	}
+}
+
+func TestAnAutomaticMoveLeavesAPinThatWasReplaced(t *testing.T) {
+	db := testkit.NewDatabase(t)
+	service := filepath.Join(t.TempDir(), "service.json")
+	t.Cleanup(db.Service(service).Close)
+	db.Thread("one", "", "", `{"sessionAccount":{"anthropic":"b"},"tallyBackupAccounts":{"anthropic":["c"]},"tallyPreferredAccounts":{"anthropic":["a"]}}`)
+	was := api.ThreadPin{SessionID: "one", Integration: "anthropic", LoginID: "b", BackupLoginIDs: []string{"c"}, PreferredLoginIDs: []string{"a"}}
+	next := api.ThreadPin{SessionID: "one", Integration: "anthropic", LoginID: "a", BackupLoginIDs: []string{"b", "c"}}
+
+	// A person pins the same account without the others, after the move was decided.
+	if err := opencode.SetThreadPin(t.Context(), service, api.ThreadPin{SessionID: "one", Integration: "anthropic", LoginID: "b"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	replaced := db.Metadata("one")
+	if err := opencode.SetThreadPin(t.Context(), service, next, &was); err != nil || db.Metadata("one") != replaced {
+		t.Errorf("pin = %s, %v, want %s", db.Metadata("one"), err, replaced)
+	}
+	if err := opencode.SetThreadPin(t.Context(), service, was, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := opencode.SetThreadPin(t.Context(), service, next, &was); err != nil || db.Metadata("one") != `{"sessionAccount":{"anthropic":"a"},"tallyBackupAccounts":{"anthropic":["b","c"]}}` {
+		t.Errorf("pin = %s, %v, want it moved", db.Metadata("one"), err)
 	}
 }

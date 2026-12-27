@@ -46,7 +46,7 @@ func (f *Fleet) setThreadPin(ctx context.Context, threadID string, pin api.Threa
 	}
 	f.pinning.Lock()
 	defer f.pinning.Unlock()
-	return opencode.SetThreadPin(ctx, f.cfg.Service, pin, "")
+	return opencode.SetThreadPin(ctx, f.cfg.Service, pin, nil)
 }
 
 // pinnable reports whether a thread can use a login while OpenCode builds its
@@ -60,70 +60,94 @@ func pinnable(state api.State, l, active api.Login) bool {
 	return errA == nil && errB == nil && a.Kind == b.Kind
 }
 
-// movePinnedThreads takes threads off a used-up account, idle ones included.
-// They go to their first backup with allowance. Without one, a thread stays
-// where the provider refuses it, but leaves an account that would bill beyond
-// its plan for the active one. The plugin's guard is what stops a thread that
-// has nowhere to go.
+// movePinnedThreads keeps every thread, idle ones included, on the first account
+// in its pin's order that has allowance. A thread leaves a used-up account for
+// a backup, and returns to a better one that has allowance again. When none can
+// take over, it stays where the provider refuses it, but leaves an account that
+// would bill beyond its plan to follow the active one until its pin has
+// allowance again. The plugin's guard is what stops a thread that has nowhere
+// to go.
 func (f *Fleet) movePinnedThreads(ctx context.Context) {
 	if !f.logins.Ready() {
 		return
 	}
+	// The T3 Code threads that run the sessions do not matter here.
+	pins, err := opencode.ReadThreadPins(ctx, f.cfg.Database, "")
+	if err != nil {
+		return // reading the logins reports the same problem
+	}
 	state := f.Snapshot()
-	logins := state.Machines[0].Logins
 	thresholds := map[string]float64{}
 	for _, rule := range state.Machines[0].Failover {
 		thresholds[rule.Integration] = rule.ThresholdPercent
 	}
-	drained := map[string]api.Login{}
-	for _, l := range logins {
-		if s, err := find(state, l.SubscriptionID); err == nil && usedUp(s, thresholds[l.Integration]) != "" {
-			drained[l.ID] = l
-		}
-	}
-	if len(drained) == 0 {
-		return // the usual case needs no look at the threads
-	}
-	pins, err := opencode.ReadThreadPins(ctx, f.cfg.Database, f.cfg.T3)
-	if err != nil {
-		return // reading the logins reports the same problem
-	}
 	for _, pin := range pins {
-		from, ok := drained[pin.LoginID]
-		if !ok || pin.Archived || f.cfg.Now().Sub(f.unmoved[pin.SessionID]) < failoverPause {
+		if pin.Archived || f.cfg.Now().Sub(f.unmoved[pin.SessionID]) < failoverPause {
 			continue
 		}
-		active, _, _ := activeIn(state, logins, from.Integration)
-		fits := func(l api.Login) bool {
-			_, ok := takesOver(state, l, from, thresholds[from.Integration])
-			return ok && pinnable(state, l, active)
-		}
-		to, label := "", ""
-		for _, id := range pin.BackupLoginIDs {
-			if i := slices.IndexFunc(logins, func(l api.Login) bool { return l.ID == id }); i >= 0 && fits(logins[i]) {
-				to, label = id, logins[i].Label
-				break
-			}
-		}
+		next, from, to := nextPin(state, pin, thresholds[pin.Integration])
 		if to == "" {
-			if s, err := find(state, from.SubscriptionID); err != nil || !billsBeyondPlan(s) || active.ID == "" || !fits(active) {
-				continue
-			}
-			label = "the active account"
+			continue
 		}
-		// The account it leaves becomes the last backup, so the thread can return
-		// once that one has allowance again.
-		pin.BackupLoginIDs = append(slices.DeleteFunc(pin.BackupLoginIDs, func(id string) bool { return id == to || id == from.ID }), from.ID)
-		pin.LoginID = to
 		f.pinning.Lock()
-		err := opencode.SetThreadPin(ctx, f.cfg.Service, pin, from.ID)
+		err := opencode.SetThreadPin(ctx, f.cfg.Service, next, &pin)
 		f.pinning.Unlock()
 		if err != nil {
 			f.unmoved[pin.SessionID] = f.cfg.Now()
-			f.cfg.Log.Warn("cannot move a pinned thread", "session", pin.SessionID, "from", from.Label, "error", err)
+			f.cfg.Log.Warn("cannot move a pinned thread", "session", pin.SessionID, "from", from, "error", err)
 			continue
 		}
 		delete(f.unmoved, pin.SessionID)
-		f.cfg.Log.Info("moved a pinned thread", "session", pin.SessionID, "integration", pin.Integration, "from", from.Label, "to", label)
+		f.cfg.Log.Info("moved a pinned thread", "session", pin.SessionID, "integration", pin.Integration, "from", from, "to", to)
 	}
+}
+
+const activeAccount = "the active account"
+
+// nextPin returns the pin a thread should have now and the names of the
+// accounts it moves between, or no names when it should stay.
+func nextPin(state api.State, pin api.ThreadPin, threshold float64) (next api.ThreadPin, from, to string) {
+	logins := state.Machines[0].Logins
+	active, _, _ := activeIn(state, logins, pin.Integration)
+	usable := slices.DeleteFunc(slices.Clone(logins), func(l api.Login) bool { return !pinnable(state, l, active) })
+	// The zero login stands for a thread that follows the active account.
+	current, s, order := api.Login{Label: activeAccount}, api.Subscription{}, pin.PreferredLoginIDs
+	if pin.LoginID != "" {
+		i := slices.IndexFunc(logins, func(l api.Login) bool { return l.ID == pin.LoginID })
+		if i < 0 {
+			return pin, "", ""
+		}
+		var err error
+		if s, err = find(state, logins[i].SubscriptionID); err != nil {
+			return pin, "", ""
+		}
+		current, order = logins[i], slices.Concat(pin.PreferredLoginIDs, []string{pin.LoginID}, pin.BackupLoginIDs)
+	}
+	better := pin.PreferredLoginIDs
+	if len(better) > 0 && s.Kind == api.KindAPIKey {
+		better = order // a key bills for every token, so any subscription is better
+	}
+	l, found := target(state, usable, current, better, threshold+returnMargin, api.KindSubscription)
+	if !found && usedUp(s, threshold) != "" {
+		l, found = target(state, usable, current, pin.BackupLoginIDs, threshold, api.KindSubscription)
+		if !found {
+			l, found = target(state, usable, current, order, threshold, api.KindAPIKey)
+		}
+		if !found && billsBeyondPlan(s) {
+			if _, ok := target(state, usable, current, []string{active.ID}, threshold, ""); ok {
+				pin.LoginID, pin.PreferredLoginIDs, pin.BackupLoginIDs = "", order, nil
+				return pin, current.Label, activeAccount
+			}
+		}
+	}
+	if !found {
+		return pin, "", ""
+	}
+	at := slices.Index(order, l.ID)
+	pin.PreferredLoginIDs, pin.LoginID, pin.BackupLoginIDs = order[:at], l.ID, order[at+1:]
+	if s, err := find(state, l.SubscriptionID); at == 0 && err == nil && s.Kind == api.KindAPIKey {
+		// First in the order, the key would look like a person's choice and never be left.
+		pin.PreferredLoginIDs, pin.BackupLoginIDs = pin.BackupLoginIDs, nil
+	}
+	return pin, current.Label, l.Label
 }

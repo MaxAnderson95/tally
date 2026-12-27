@@ -17,7 +17,7 @@ _Avoid_: credential, connection
 
 **Delegate**: A T3 Code thread that another thread started as its subagent. OpenCode sees it as an unrelated thread, so it can also have its own Thread pin.
 
-**Backup**: A Login that a pinned thread moves to when its Subscription is nearly used up. A Thread pin can name several, best first.
+**Backup**: A Login that a pinned thread moves to when its Subscription is nearly used up. A Thread pin can name several, best first. The thread returns to a better Login of its pin after a reset.
 
 **Pin**: A Subscription shown in the Mac menu bar with its remaining percentages. It controls nothing else.
 
@@ -25,7 +25,7 @@ _Avoid_: credential, connection
 
 **Client**: An app, browser or server with its own token, made by pairing with a code.
 
-**Failover**: Changing a Machine's Active Login automatically when its Subscription is nearly used up.
+**Failover**: Changing a Machine's Active Login automatically when its Subscription is nearly used up, and back to a better listed one after a reset.
 _Avoid_: load balancing
 
 **Quota window**: A provider-defined usage allowance over a period, with its own remaining percentage and reset time.
