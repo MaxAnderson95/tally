@@ -127,12 +127,14 @@ func nextPin(state api.State, pin api.ThreadPin, threshold float64) (next api.Th
 	if len(better) > 0 && s.Kind == api.KindAPIKey {
 		better = order // a key bills for every token, so any subscription is better
 	}
-	l, found := target(state, usable, current, better, threshold+returnMargin, true)
+	l, found := target(state, usable, current, better, threshold+returnMargin, api.KindSubscription)
 	if !found && usedUp(s, threshold) != "" {
-		// An API key can be ahead of the current account, and serves as a last resort from there.
-		l, found = target(state, usable, current, slices.Concat(pin.BackupLoginIDs, pin.PreferredLoginIDs), threshold, false)
+		l, found = target(state, usable, current, pin.BackupLoginIDs, threshold, api.KindSubscription)
+		if !found {
+			l, found = target(state, usable, current, order, threshold, api.KindAPIKey)
+		}
 		if !found && billsBeyondPlan(s) {
-			if _, ok := target(state, usable, current, []string{active.ID}, threshold, false); ok {
+			if _, ok := target(state, usable, current, []string{active.ID}, threshold, ""); ok {
 				pin.LoginID, pin.PreferredLoginIDs, pin.BackupLoginIDs = "", order, nil
 				return pin, current.Label, activeAccount
 			}
@@ -143,5 +145,9 @@ func nextPin(state api.State, pin api.ThreadPin, threshold float64) (next api.Th
 	}
 	at := slices.Index(order, l.ID)
 	pin.PreferredLoginIDs, pin.LoginID, pin.BackupLoginIDs = order[:at], l.ID, order[at+1:]
+	if s, err := find(state, l.SubscriptionID); at == 0 && err == nil && s.Kind == api.KindAPIKey {
+		// First in the order, the key would look like a person's choice and never be left.
+		pin.PreferredLoginIDs, pin.BackupLoginIDs = pin.BackupLoginIDs, nil
+	}
 	return pin, current.Label, l.Label
 }

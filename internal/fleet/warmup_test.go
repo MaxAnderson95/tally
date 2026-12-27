@@ -68,6 +68,9 @@ func TestAPinIsFollowedInOrder(t *testing.T) {
 	}{
 		"key before a later subscription":    {100, 100, pin(nil, "a", "key", "b"), pin([]string{"a"}, "key", "b")},
 		"a later subscription ends the key":  {100, 0, pin([]string{"a"}, "key", "b"), pin([]string{"a", "key"}, "b")},
+		"key that is first does not stay":    {100, 100, pin([]string{"key"}, "b", "a"), pin([]string{"b", "a"}, "key")},
+		"no return within the margin":        {97, 100, pin([]string{"a"}, "b"), pin([]string{"a"}, "b")},
+		"backup subscription before a key":   {0, 100, pin([]string{"key"}, "b", "a"), pin([]string{"key", "b"}, "a")},
 		"key again when that is used up":     {100, 100, pin([]string{"a", "key"}, "b"), pin([]string{"a"}, "key", "b")},
 		"best account after its reset":       {0, 100, pin([]string{"a", "key"}, "b"), pin(nil, "a", "key", "b")},
 		"key a person pinned a thread to":    {0, 0, pin(nil, "key", "a"), pin(nil, "key", "a")},

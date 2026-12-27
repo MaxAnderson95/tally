@@ -28,10 +28,6 @@ func pins(t *testing.T, m *machine) map[string][]string {
 
 func TestAThreadIsPinnedByAnyOfItsIDsAndKeepsItsOtherMetadata(t *testing.T) {
 	a, b, _ := pair(t)
-	a.link(b)
-	a.eventually("linked", func(s api.State) bool {
-		return len(s.Machines) == 2 && s.Machines[1].Connection == api.ConnectionOnline
-	})
 	b.db.Thread("ses_1", "", "One", `{"mine":{"big":9007199254740993},"sessionAccount":{"openai":"gpt"}}`)
 	b.db.Thread("ses_child", "ses_1", "Subagent", `{"sessionAccount":{"anthropic":"b-only"}}`)
 	b.db.Thread("ses_plain", "", "Plain", "")

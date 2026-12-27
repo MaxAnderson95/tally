@@ -173,7 +173,7 @@ func decide(state api.State, integration string, rule failover) (from, to, reaso
 		return "", "", "", nil
 	}
 	if label := usedUp(current, rule.ThresholdPercent); label != "" {
-		if to, ok := target(state, logins, active, rule.LoginIDs, rule.ThresholdPercent, false); ok {
+		if to, ok := target(state, logins, active, rule.LoginIDs, rule.ThresholdPercent, ""); ok {
 			return active.ID, to.ID, fmt.Sprintf("%s limit of %s reached %g%% remaining or less.", label, active.Label, rule.ThresholdPercent), nil
 		}
 		return "", "", "", &api.Fault{Code: noTarget, Message: active.Label + " is nearly used up, and no account in the list has allowance left."}
@@ -185,7 +185,7 @@ func decide(state api.State, integration string, rule failover) (from, to, reaso
 	if i := slices.Index(preferred, active.ID); i >= 0 && current.Kind != api.KindAPIKey {
 		preferred = preferred[:i]
 	}
-	if to, ok := target(state, logins, active, preferred, rule.ThresholdPercent+returnMargin, true); ok {
+	if to, ok := target(state, logins, active, preferred, rule.ThresholdPercent+returnMargin, api.KindSubscription); ok {
 		return active.ID, to.ID, to.Label + " has allowance again.", nil
 	}
 	return "", "", "", nil
@@ -202,7 +202,7 @@ func setNext(state api.State) {
 			if !ok || !rule.Enabled || current.Kind == api.KindAPIKey {
 				continue
 			}
-			if to, ok := target(state, m.Logins, active, rule.LoginIDs, rule.ThresholdPercent, false); ok {
+			if to, ok := target(state, m.Logins, active, rule.LoginIDs, rule.ThresholdPercent, ""); ok {
 				rule.NextLoginID = &to.ID
 			}
 		}
@@ -221,14 +221,14 @@ func activeIn(state api.State, logins []api.Login, integration string) (api.Logi
 }
 
 // target returns the first of the logins with these IDs that can replace the
-// active one.
-func target(state api.State, logins []api.Login, active api.Login, ids []string, threshold float64, onlySubscriptions bool) (api.Login, bool) {
+// active one. With a kind, others are skipped.
+func target(state api.State, logins []api.Login, active api.Login, ids []string, threshold float64, kind api.Kind) (api.Login, bool) {
 	for _, id := range ids {
 		i := slices.IndexFunc(logins, func(l api.Login) bool { return l.ID == id })
 		if i < 0 {
 			continue
 		}
-		if s, ok := takesOver(state, logins[i], active, threshold); ok && (!onlySubscriptions || s.Kind == api.KindSubscription) {
+		if s, ok := takesOver(state, logins[i], active, threshold); ok && (kind == "" || s.Kind == kind) {
 			return logins[i], true
 		}
 	}

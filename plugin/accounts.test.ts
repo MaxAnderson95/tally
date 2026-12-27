@@ -274,6 +274,33 @@ describe("accounts", () => {
     })
   })
 
+  test("keeps a skipped API key in its place", async () => {
+    const { accounts, sessions, integration } = harness({ left: { cred_home: 0, cred_third: 50 } })
+    integration.connections.push(third as never)
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_api", "cred_third"] },
+    }
+    await accounts.fallBack("root", "anthropic", home, "is out of usage")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_third" },
+      tallyPreferredAccounts: { anthropic: ["cred_home", "cred_api"] },
+    })
+  })
+
+  test("lets the thread leave an API key it took when the first account was removed", async () => {
+    const { accounts, sessions } = harness({ left: { cred_home: 0 } })
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_gone" },
+      tallyBackupAccounts: { anthropic: ["cred_api", "cred_home"] },
+    }
+    expect((await accounts.pinned("root", "anthropic"))?.connection.label).toBe("API")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_api" },
+      tallyPreferredAccounts: { anthropic: ["cred_home"] },
+    })
+  })
+
   test("respects a pin that a person replaced while it was choosing", async () => {
     const { accounts, sessions, integration } = harness({ left: { cred_home: 0, cred_third: 50 } })
     integration.connections.push(third as never)

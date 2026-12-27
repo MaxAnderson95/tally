@@ -132,7 +132,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
   const resolve = (connection: CredentialConnection) =>
     ctx.integration.connection.resolve(connection).catch(() => undefined)
 
-  /** Tells whether Tally shows an account as used up. Undefined when it doesn't answer or doesn't know the account. */
+  /** Tells whether Tally shows an account as used up. Undefined without a reading to rely on. */
   const readUsedUp = async (integrationID: string) => {
     const state = await tally.state().catch(() => undefined)
     const machine = state && thisMachine(state)
@@ -140,7 +140,11 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
     return (id: string, margin = 0) => {
       const login = machine?.logins.find((item) => item.id === id)
       const subscription = state && login && subscriptionOf(state, login)
-      return subscription && usedUp(subscription, threshold + margin)
+      if (!subscription?.usage) return undefined
+      if (usedUp(subscription, threshold + margin)) return true
+      // An unused account's token expires, so that error is normal. Any other one means the account may not work.
+      const { error } = subscription.reading
+      return error && error.code !== "credentials_expired" ? undefined : false
     }
   }
 
@@ -182,8 +186,13 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
       if (replaced) return current
       const rest = others.filter((id) => id !== account?.id)
       const position = account && order.includes(account.id) ? order.indexOf(account.id) : order.length
-      // An account skipped for another reason than its usage goes behind, for the same reason as above.
-      const preferred = rest.filter((id) => order.indexOf(id) < position && (before.preferred.includes(id) || isUsedUp(id)))
+      const isKeyID = (id: string) => accounts.some((item) => item.id === id && isKey(item))
+      // A subscription skipped for another reason than its usage goes behind, for the same reason as above.
+      const preferred = rest.filter(
+        (id) => order.indexOf(id) < position && (before.preferred.includes(id) || isUsedUp(id) || isKeyID(id)),
+      )
+      // First in the order, a key would look like the user's choice, and the server would never leave it.
+      if (next && isKey(next) && !preferred.length) return { account: next.id, backups: [], preferred: rest }
       return { account: account?.id, backups: account ? rest.filter((id) => !preferred.includes(id)) : [], preferred }
     })
     if (replaced) return fallBack(sessionID, integrationID, pinned, reason)
