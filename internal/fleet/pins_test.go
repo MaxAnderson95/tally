@@ -21,7 +21,7 @@ func pins(t *testing.T, m *machine) map[string][]string {
 	}
 	found := map[string][]string{}
 	for _, p := range list.Pins {
-		found[p.SessionID] = append([]string{p.LoginID}, p.BackupLoginIDs...)
+		found[p.SessionID] = append(append(p.PreferredLoginIDs, "> "+p.LoginID), p.BackupLoginIDs...)
 	}
 	return found
 }
@@ -130,35 +130,53 @@ func TestPinnedThreadsLeaveAUsedUpAccount(t *testing.T) {
 	}
 
 	// Nothing moves above the threshold. Without a backup, only an account that
-	// bills beyond its plan is left.
+	// bills beyond its plan is left, for the active one.
 	observe("plain", 97.9)
 	observe("paid", 98)
 	settled(map[string][]string{
-		"paid-backed":  {"spare", "full", "paid"},
-		"plain-backed": {"plain", "gone", "spare"},
-		"plain-alone":  {"plain"},
-		"other":        {"spare"},
-		"archived":     {"paid"},
+		"paid-backed":  {"paid", "full", "> spare"},
+		"paid-alone":   {"paid", "> "},
+		"plain-backed": {"> plain", "gone", "spare"},
+		"plain-alone":  {"> plain"},
+		"other":        {"> spare"},
+		"archived":     {"> paid"},
 	})
 	observe("plain", 98)
-	settled(map[string][]string{
-		"paid-backed":  {"spare", "full", "paid"},
-		"plain-backed": {"spare", "gone", "plain"},
-		"plain-alone":  {"plain"},
-		"other":        {"spare"},
-		"archived":     {"paid"},
-	})
+	moved := map[string][]string{
+		"paid-backed":  {"paid", "full", "> spare"},
+		"paid-alone":   {"paid", "> "},
+		"plain-backed": {"plain", "gone", "> spare"},
+		"plain-alone":  {"> plain"},
+		"other":        {"> spare"},
+		"archived":     {"> paid"},
+	}
+	settled(moved)
 
-	// A thread returns to the account it left once that one has allowance again.
+	// A reading that wobbles around the threshold is not a reset.
+	observe("plain", 97)
+	observe("paid", 97)
+	time.Sleep(200 * time.Millisecond)
+	settled(moved)
+
+	// Every thread returns to the best account of its pin after a reset.
+	observe("full", 0)
 	observe("plain", 0)
-	observe("paid", 0)
-	observe("spare", 98)
 	settled(map[string][]string{
-		"paid-backed":  {"paid", "full", "spare"},
-		"plain-backed": {"plain", "gone", "spare"},
-		"plain-alone":  {"plain"},
-		"other":        {"spare"},
-		"archived":     {"paid"},
+		"paid-backed":  {"paid", "> full", "spare"},
+		"paid-alone":   {"paid", "> "},
+		"plain-backed": {"> plain", "gone", "spare"},
+		"plain-alone":  {"> plain"},
+		"other":        {"> spare"},
+		"archived":     {"> paid"},
+	})
+	observe("paid", 0)
+	settled(map[string][]string{
+		"paid-backed":  {"> paid", "full", "spare"},
+		"paid-alone":   {"> paid"},
+		"plain-backed": {"> plain", "gone", "spare"},
+		"plain-alone":  {"> plain"},
+		"other":        {"> spare"},
+		"archived":     {"> paid"},
 	})
 }
 
@@ -175,7 +193,7 @@ func TestAModelsLimitCountsOnlyWherePassingItCostsMoney(t *testing.T) {
 	m.db.Thread("on-paid", "", "", `{"sessionAccount":{"anthropic":"paid"}}`)
 	m.db.Thread("on-plain", "", "", `{"sessionAccount":{"anthropic":"plain"},"tallyBackupAccounts":{"anthropic":["paid"]}}`)
 	deadline := time.Now().Add(10 * time.Second)
-	for want := map[string][]string{"on-plain": {"plain", "paid"}}; !reflect.DeepEqual(pins(t, m), want); time.Sleep(10 * time.Millisecond) {
+	for want := map[string][]string{"on-paid": {"paid", "> "}, "on-plain": {"> plain", "paid"}}; !reflect.DeepEqual(pins(t, m), want); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("pins = %v, want %v", pins(t, m), want)
 		}

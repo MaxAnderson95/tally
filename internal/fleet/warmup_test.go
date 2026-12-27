@@ -59,8 +59,11 @@ func TestFailoverChoosesByListOrder(t *testing.T) {
 		return s
 	}
 	rule := failover{FailoverSettings: api.FailoverSettings{ThresholdPercent: 2, LoginIDs: []string{"a", "b", "key"}}}
-	automatic := rule
-	automatic.Chosen = "key"
+	chose := func(id string) failover {
+		automatic := rule
+		automatic.Chosen = id
+		return automatic
+	}
 	for name, test := range map[string]struct {
 		state   api.State
 		rule    failover
@@ -70,9 +73,14 @@ func TestFailoverChoosesByListOrder(t *testing.T) {
 		"enough left":                        {state("a", 97.9, 0), rule, "", false},
 		"first account with allowance":       {state("a", 98, 0), rule, "b", false},
 		"listed key when nothing else has":   {state("a", 100, 100), rule, "key", false},
-		"key chosen by failover is left":     {state("key", 0, 0), automatic, "a", false},
-		"key stays while accounts are full":  {state("key", 100, 100), automatic, "", false},
+		"key chosen by failover is left":     {state("key", 0, 0), chose("key"), "a", false},
+		"key stays while accounts are full":  {state("key", 100, 100), chose("key"), "", false},
 		"key chosen by a person is kept":     {state("key", 0, 0), rule, "", false},
+		"key is left for any subscription":   {state("key", 100, 0), chose("key"), "b", false},
+		"returns to a better account":        {state("b", 0, 50), chose("b"), "a", false},
+		"a wobbling reading is not a reset":  {state("b", 97, 50), chose("b"), "", false},
+		"does not go down the list":          {state("a", 50, 0), chose("a"), "", false},
+		"account chosen by a person is kept": {state("b", 0, 50), rule, "", false},
 		"key that is not listed is not used": {state("a", 100, 100), failover{FailoverSettings: api.FailoverSettings{ThresholdPercent: 2, LoginIDs: []string{"b"}}}, "", true},
 	} {
 		if _, to, _, problem := decide(test.state, "anthropic", test.rule); to != test.to || (problem != nil) != test.problem {

@@ -345,10 +345,15 @@ type ThreadPin struct {
 	T3ThreadID  *string `json:"t3ThreadId"`
 	Title       string  `json:"title"`
 	Integration string  `json:"integration"`
-	LoginID     string  `json:"loginId"`
+	// LoginID is empty while every account of the pin is used up and the thread
+	// follows the active one.
+	LoginID string `json:"loginId"`
 	// BackupLoginIDs are where the thread goes when its account is used up, best
 	// first.
 	BackupLoginIDs []string `json:"backupLoginIds"`
+	// PreferredLoginIDs are the accounts the thread left because they were used
+	// up, best first. It returns to one that has allowance again.
+	PreferredLoginIDs []string `json:"preferredLoginIds"`
 	// ActiveAt is the time of the thread's last message.
 	ActiveAt time.Time `json:"activeAt"`
 	Archived bool      `json:"archived"`

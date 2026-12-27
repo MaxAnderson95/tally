@@ -364,7 +364,9 @@ func TestFailoverSwitchesOnlyToListedAccountsWithAllowance(t *testing.T) {
 	m.oauth("full", "full", false)
 	m.oauth("spare", "spare", false)
 	m.db.Add("key", "anthropic", "key", false, map[string]any{"type": "key", "key": "sk"})
-	m.eventually("read", func(s api.State) bool { return byName(s, "spare").Usage != nil && byName(s, "full").Usage != nil })
+	m.eventually("read", func(s api.State) bool {
+		return byName(s, "main").Usage != nil && byName(s, "full").Usage != nil && byName(s, "spare").Usage != nil
+	})
 	observe := func(login string, used float64) {
 		t.Helper()
 		if err := m.Observe(api.Observation{LoginID: login, Windows: []api.ObservedWindow{{ID: "session", UsedPercent: used}}}); err != nil {

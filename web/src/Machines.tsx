@@ -137,7 +137,9 @@ function Rule({ m, p }: { m: Machine; p: Integration }) {
         </label>
         <div>
           <h3>Try in order</h3>
-          <small>Pinned threads keep their account.</small>
+          <small>
+            Tally goes back up the list after a reset. Pinned threads keep their account.
+          </small>
         </div>
         <ol aria-label="Failover order">
           {ids.map((id, i) => (

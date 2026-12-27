@@ -75,20 +75,23 @@ const EXTRA_USAGE = "extra usage is on, so it bills beyond the plan"
 /** The threads pinned on a machine as compact text for the model, one line each. */
 export function pinsText(state: State, machine: Machine, pins: ThreadPin[], now: number): string {
   const name = (id: string) => machine.logins.find((login) => login.id === id)?.label ?? `removed account ${id}`
+  const names = (ids: string[]) => ids.map((id) => `"${name(id)}"`).join(", ")
   const lines = pins.map((pin) => {
     const login = machine.logins.find(({ id }) => id === pin.loginId)
     const subscription = login && subscriptionOf(state, login)
     const low = subscription && usedUp(subscription, LOW_PERCENT)
-    const attention = !login ? "account removed" : login.needsSignIn ? "needs sign-in" : low && "low"
+    const follows = !pin.loginId
+    const attention = follows ? undefined : !login ? "account removed" : login.needsSignIn ? "needs sign-in" : low && "low"
     const facts = [
       attention && `NEEDS ATTENTION: ${attention}`,
       pin.archived && "archived",
-      tightest(subscription, now) ?? "usage unknown",
+      !follows && (tightest(subscription, now) ?? "usage unknown"),
       subscription?.usage?.extraUsage?.enabled && EXTRA_USAGE,
-      pin.backupLoginIds.length ? `backups ${pin.backupLoginIds.map((id) => `"${name(id)}"`).join(", ")}` : "no backups",
+      pin.preferredLoginIds?.length && `returns to ${names(pin.preferredLoginIds)} after a reset`,
+      !follows && (pin.backupLoginIds.length ? `backups ${names(pin.backupLoginIds)}` : "no backups"),
       `last active ${duration(now - Date.parse(pin.activeAt))} ago`,
     ].filter(Boolean)
-    return `- ${pin.sessionId}${pin.t3ThreadId ? ` (T3 thread ${pin.t3ThreadId})` : ""} "${pin.title}": ${pin.integration} "${name(pin.loginId)}"; ${facts.join("; ")}`
+    return `- ${pin.sessionId}${pin.t3ThreadId ? ` (T3 thread ${pin.t3ThreadId})` : ""} "${pin.title}": ${pin.integration} ${follows ? "follows the default account" : `"${name(pin.loginId)}"`}; ${facts.join("; ")}`
   })
   return [`${machine.name}:`, ...(lines.length ? lines : ["- none"])].join("\n")
 }

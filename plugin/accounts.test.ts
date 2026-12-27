@@ -199,7 +199,30 @@ describe("accounts", () => {
       tallyBackupAccounts: { anthropic: ["cred_work"] },
     }
     expect(await accounts.fallBack("root", "anthropic", home, "is out of usage")).toBe(true)
+    // Personal still seems to have allowance, so the server would send the thread straight back to it.
+    expect(sessions.get("root")?.metadata).toEqual({ tallyPreferredAccounts: { anthropic: ["cred_work"] } })
+    expect(await accounts.pinned("root", "anthropic")).toBeUndefined()
+    await accounts.set("root", "anthropic", null)
     expect(sessions.get("root")?.metadata).toEqual({})
+  })
+
+  test("keeps used-up accounts in order, so the thread can return to them", async () => {
+    const { accounts, sessions, integration } = harness({ left: { cred_home: 2, cred_third: 3, cred_work: 50 } })
+    integration.connections.push(third as never)
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_third", "cred_api"] },
+    }
+    await accounts.fallBack("root", "anthropic", home, "is out of usage")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_api" },
+      tallyPreferredAccounts: { anthropic: ["cred_home", "cred_third"] },
+    })
+    await accounts.fallBack("root", "anthropic", api, "is out of credit")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_work" },
+      tallyPreferredAccounts: { anthropic: ["cred_home", "cred_third"] },
+    })
   })
 
   test("falls back when the default changes to a different kind of login", async () => {

@@ -202,7 +202,7 @@ private struct Rule: View {
             Hairline()
             VStack(alignment: .leading, spacing: 2) {
                 Text("Try in order").face(Theme.strong).accessibilityAddTraits(.isHeader)
-                Note("Pinned threads keep their account.")
+                Note("Tally goes back up the list after a reset. Pinned threads keep their account.")
             }
             if !value.order.isEmpty {
                 OrderedLogins(order: draft.order, name: name) { id in
