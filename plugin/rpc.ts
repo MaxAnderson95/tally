@@ -12,7 +12,7 @@ export type CredentialConnection = Extract<ConnectionInfo, { type: "credential" 
 export interface SetInput {
   sessionID: string
   integrationID: string
-  /** `null` returns the thread to the default account. */
+  /** `null` removes the thread's own pin. */
   credentialID: string | null
 }
 

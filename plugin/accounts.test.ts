@@ -1,4 +1,8 @@
-import { describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { createAccounts, Refused, type Context } from "./accounts.ts"
 import { fixture } from "./fixture.ts"
 import { refusal } from "./server.ts"
@@ -16,8 +20,36 @@ const api = { type: "credential", id: "cred_api", label: "API", method: "key" } 
 
 const third = { ...home, id: "cred_third", label: "Third" }
 
+const temporary = mkdtempSync(join(tmpdir(), "tally-accounts-"))
+afterAll(() => rmSync(temporary, { recursive: true }))
+
+interface T3Thread {
+  sessions: string[]
+  parent?: string
+  relationship?: "subagent" | "fork"
+}
+
+/** T3 Code's directory, with threads by ID and their sessions, oldest first. */
+function t3Code(threads: Record<string, T3Thread>, data = "userdata") {
+  const home = mkdtempSync(join(temporary, "t3-"))
+  mkdirSync(join(home, data), { recursive: true })
+  const db = new DatabaseSync(join(home, data, "statev2.sqlite"))
+  db.exec("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, payload_json TEXT)")
+  db.exec("CREATE TABLE orchestration_v2_projection_provider_threads (thread_id TEXT, provider TEXT, payload_json TEXT)")
+  for (const [id, { sessions, parent = null, relationship = parent && "subagent" }] of Object.entries(threads)) {
+    const lineage = { parentThreadId: parent, relationshipToParent: relationship }
+    db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?)").run(id, JSON.stringify({ lineage }))
+    sessions.forEach((nativeId, index) => {
+      const payload = { nativeThreadRef: { nativeId }, updatedAt: `2026-12-2${index}` }
+      db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, 'opencode', ?)").run(id, JSON.stringify(payload))
+    })
+  }
+  db.close()
+  return home
+}
+
 /** `left` is what Tally shows as remaining for each account, with failover at 10%. Without it Tally doesn't answer. */
-function harness(options: { broken?: string[]; id?: string; left?: Record<string, number> } = {}) {
+function harness(options: { broken?: string[]; id?: string; left?: Record<string, number>; t3?: string } = {}) {
   const sessions = new Map<string, FakeSession>([
     ["root", { id: "root", metadata: { other: 1 } }],
     ["child", { id: "child", parentID: "root", metadata: { sessionAccount: { anthropic: "cred_stale" } } }],
@@ -65,7 +97,7 @@ function harness(options: { broken?: string[]; id?: string; left?: Record<string
       return state
     },
   }
-  return { accounts: createAccounts(ctx, tally), sessions, integration, notices }
+  return { accounts: createAccounts(ctx, tally, options.t3 ?? temporary), sessions, integration, notices }
 }
 
 describe("accounts", () => {
@@ -209,6 +241,100 @@ describe("accounts", () => {
     expect(await accounts.fallBack("root", "anthropic", work, "is out of usage")).toBe(false)
     expect((await accounts.pinned("root", "anthropic"))?.connection.label).toBe("Work")
     expect(notices).toHaveLength(0)
+  })
+})
+
+describe("T3 Code delegates", () => {
+  /** `root` delegated to `helper`, whose subagent `inner` delegated to `deep`. */
+  const delegates = (t3: string) => {
+    const result = harness({ t3 })
+    for (const id of ["helper", "deep", "fork", "launched"]) result.sessions.set(id, { id })
+    result.sessions.set("inner", { id: "inner", parentID: "helper" })
+    result.sessions.set("native", { id: "native", parentID: "deep" })
+    result.integration.connections.push(third as never)
+    const uses = async (id: string) => (await result.accounts.pinned(id, "anthropic"))?.connection.label
+    return { ...result, uses }
+  }
+  const threads: Record<string, T3Thread> = {
+    parent: { sessions: ["lost", "root"] },
+    helper: { sessions: ["helper"], parent: "parent" },
+    inner: { sessions: ["inner"], parent: "helper" },
+    deep: { sessions: ["deep"], parent: "inner" },
+    fork: { sessions: ["fork"], parent: "parent", relationship: "fork" },
+    launched: { sessions: ["launched"] },
+  }
+
+  test("use the nearest pin above them and follow it, in both of T3 Code's layouts", async () => {
+    for (const data of ["userdata", "serve/userdata"]) {
+      const { accounts, uses } = delegates(t3Code(threads, data))
+      await accounts.set("root", "anthropic", "cred_home")
+      const below = await Promise.all(["helper", "inner", "deep", "native"].map(uses))
+      expect(below).toEqual(["Personal", "Personal", "Personal", "Personal"])
+      expect(await Promise.all(["fork", "launched"].map(uses))).toEqual([undefined, undefined])
+      expect((await accounts.list("deep"))[0]?.pinned).toBe("cred_home")
+
+      await accounts.set("root", "anthropic", "cred_third")
+      expect(await uses("deep")).toBe("Third")
+      await accounts.set("helper", "anthropic", "cred_api")
+      expect(await Promise.all(["root", "helper", "deep"].map(uses))).toEqual(["Third", "API", "API"])
+      expect(await accounts.set("helper", "anthropic", null)).toBe(
+        'For Anthropic, this thread uses its parent thread\'s account, "Third".',
+      )
+      expect(await uses("deep")).toBe("Third")
+    }
+  })
+
+  test("move their parent's pin to its backup, with one notice there", async () => {
+    const { accounts, sessions, notices, uses } = delegates(t3Code(threads))
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_third"] },
+    }
+    const refused = ["deep", "helper"].map((id) => accounts.fallBack(id, "anthropic", home, "is out of usage"))
+    expect(await Promise.all(refused)).toEqual([true, true])
+    expect(await Promise.all(["root", "helper", "deep"].map(uses))).toEqual(["Third", "Third", "Third"])
+    expect(sessions.get("deep")?.metadata).toBeUndefined()
+    expect(notices.map(({ sessionID }) => sessionID)).toEqual(["root"])
+  })
+
+  test("return to their parent's pin when their own account fails without a backup", async () => {
+    const { accounts, notices, uses } = delegates(t3Code(threads))
+    await accounts.set("root", "anthropic", "cred_third")
+    await accounts.set("helper", "anthropic", "cred_home")
+    expect(await accounts.fallBack("helper", "anthropic", home, "is out of usage")).toBe(true)
+    expect(await uses("helper")).toBe("Third")
+    expect(notices.map((item) => [item.sessionID, item.description])).toEqual([
+      ["helper", 'Anthropic account "Personal" is out of usage. This thread now uses its parent thread\'s account, "Third".'],
+    ])
+  })
+
+  test("report only the parent's move when both are pinned to the refused account", async () => {
+    const { accounts, sessions, notices, uses } = delegates(t3Code(threads))
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_third"] },
+    }
+    await accounts.set("helper", "anthropic", "cred_home")
+    // The request, and its retry.
+    for (let attempt = 0; attempt < 2; attempt++)
+      expect(await accounts.fallBack("helper", "anthropic", home, "is out of usage")).toBe(true)
+    expect(await uses("helper")).toBe("Third")
+    expect(notices.map(({ sessionID }) => sessionID)).toEqual(["root"])
+  })
+
+  test("use the default when T3 Code or a parent's session is missing, its tables are different or its threads form a loop", async () => {
+    const changed = t3Code(threads)
+    const db = new DatabaseSync(join(changed, "userdata", "statev2.sqlite"))
+    db.exec("DROP TABLE orchestration_v2_projection_threads")
+    db.close()
+    const deleted = t3Code({ parent: { sessions: ["gone"] }, helper: { sessions: ["helper"], parent: "parent" } })
+    const loop = t3Code({ one: { sessions: ["helper"], parent: "two" }, two: { sessions: [], parent: "one" } })
+    for (const t3 of [changed, deleted, loop, join(temporary, "absent")]) {
+      const { accounts, notices, uses } = delegates(t3)
+      await accounts.set("root", "anthropic", "cred_home")
+      expect(await Promise.all(["root", "helper"].map(uses))).toEqual(["Personal", undefined])
+      expect(notices).toHaveLength(0)
+    }
   })
 })
 

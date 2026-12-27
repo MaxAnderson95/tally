@@ -159,7 +159,7 @@ export interface paths {
         };
         /**
          * List the threads on a machine that are pinned to an account
-         * @description Most recently active first, archived threads included. Subagents use their thread's pin and are left out.
+         * @description Most recently active first, archived threads included. Subagents and T3 Code delegates use their parent thread's pin and are left out, except a delegate with its own.
          */
         get: operations["listThreadPins"];
         put?: never;
@@ -184,7 +184,7 @@ export interface paths {
          */
         put: operations["pinThread"];
         post?: never;
-        /** Return a thread to the machine's active account */
+        /** Remove a thread's own pin */
         delete: operations["unpinThread"];
         options?: never;
         head?: never;
