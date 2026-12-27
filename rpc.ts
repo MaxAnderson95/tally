@@ -7,6 +7,9 @@ export const METADATA_KEY = "sessionAccount"
 /** Where a thread goes when its pinned account is used up, best first: `{ [integrationID]: credentialID[] }`. */
 export const BACKUPS_KEY = "tallyBackupAccounts"
 
+/** The used-up accounts a thread left and returns to after a reset, best first, in the same shape. */
+export const PREFERRED_KEY = "tallyPreferredAccounts"
+
 export type CredentialConnection = Extract<ConnectionInfo, { type: "credential" }>
 
 export interface SetInput {
@@ -111,8 +114,11 @@ export function readPins(metadata: Readonly<Record<string, unknown>> | undefined
   )
 }
 
-export function readBackups(metadata: Readonly<Record<string, unknown>> | undefined): Record<string, string[]> {
+export function readLists(
+  metadata: Readonly<Record<string, unknown>> | undefined,
+  key: typeof BACKUPS_KEY | typeof PREFERRED_KEY,
+): Record<string, string[]> {
   return Object.fromEntries(
-    entries(metadata, BACKUPS_KEY).filter((entry): entry is [string, string[]] => Array.isArray(entry[1])),
+    entries(metadata, key).filter((entry): entry is [string, string[]] => Array.isArray(entry[1])),
   )
 }

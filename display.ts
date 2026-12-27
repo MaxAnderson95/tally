@@ -30,13 +30,18 @@ export const thisMachine = (state: State): Machine | undefined => state.machines
 export const subscriptionOf = (state: State, login: Login): Subscription | undefined =>
   state.subscriptions.find(({ id, merged }) => id === login.subscriptionId || merged.some((other) => other.id === login.subscriptionId))
 
+/** Whether passing the plan's limits costs money: extra usage is on, or there are credits to spend. */
+function billsBeyondPlan({ usage }: Subscription): boolean {
+  return !!usage && (!!usage.extraUsage?.enabled || !!usage.credits?.unlimited || Number(usage.credits?.balance) > 0)
+}
+
 /**
- * What is left of the account-wide window closest to its limit, such as "42% left, resets in 2h 10m". With extra usage
- * on, passing a single model's limit costs money, so those windows count too.
+ * What is left of the account-wide window closest to its limit, such as "42% left, resets in 2h 10m". Where passing a
+ * single model's limit costs money, those windows count too.
  */
 export function tightest(subscription: Subscription | undefined, now: number): string | undefined {
   if (subscription?.kind === "api_key") return "API key"
-  const paid = subscription?.usage?.extraUsage?.enabled
+  const paid = subscription && billsBeyondPlan(subscription)
   let least: Window | undefined
   for (const window of subscription?.usage?.windows ?? []) {
     if ((window.scope !== "account" && !paid) || window.resetPassed || window.remainingPercent === null) continue
@@ -48,10 +53,11 @@ export function tightest(subscription: Subscription | undefined, now: number): s
 }
 
 /** Whether a limit that matters is at or below `percent` remaining. A single model's counts only where passing it costs money. */
-export function usedUp({ usage }: Subscription, percent: number): boolean {
-  return !!usage?.windows.some(
+export function usedUp(subscription: Subscription, percent: number): boolean {
+  const paid = billsBeyondPlan(subscription)
+  return !!subscription.usage?.windows.some(
     ({ scope, resetPassed, remainingPercent }) =>
-      (scope === "account" || usage.extraUsage?.enabled) && !resetPassed && (remainingPercent ?? 100) <= percent,
+      (scope === "account" || paid) && !resetPassed && (remainingPercent ?? 100) <= percent,
   )
 }
 
@@ -75,20 +81,23 @@ const EXTRA_USAGE = "extra usage is on, so it bills beyond the plan"
 /** The threads pinned on a machine as compact text for the model, one line each. */
 export function pinsText(state: State, machine: Machine, pins: ThreadPin[], now: number): string {
   const name = (id: string) => machine.logins.find((login) => login.id === id)?.label ?? `removed account ${id}`
+  const names = (ids: string[]) => ids.map((id) => `"${name(id)}"`).join(", ")
   const lines = pins.map((pin) => {
     const login = machine.logins.find(({ id }) => id === pin.loginId)
     const subscription = login && subscriptionOf(state, login)
     const low = subscription && usedUp(subscription, LOW_PERCENT)
-    const attention = !login ? "account removed" : login.needsSignIn ? "needs sign-in" : low && "low"
+    const follows = !pin.loginId
+    const attention = follows ? undefined : !login ? "account removed" : login.needsSignIn ? "needs sign-in" : low && "low"
     const facts = [
       attention && `NEEDS ATTENTION: ${attention}`,
       pin.archived && "archived",
-      tightest(subscription, now) ?? "usage unknown",
+      !follows && (tightest(subscription, now) ?? "usage unknown"),
       subscription?.usage?.extraUsage?.enabled && EXTRA_USAGE,
-      pin.backupLoginIds.length ? `backups ${pin.backupLoginIds.map((id) => `"${name(id)}"`).join(", ")}` : "no backups",
+      pin.preferredLoginIds?.length && `returns to ${names(pin.preferredLoginIds)} after a reset`,
+      !follows && (pin.backupLoginIds.length ? `backups ${names(pin.backupLoginIds)}` : "no backups"),
       `last active ${duration(now - Date.parse(pin.activeAt))} ago`,
     ].filter(Boolean)
-    return `- ${pin.sessionId}${pin.t3ThreadId ? ` (T3 thread ${pin.t3ThreadId})` : ""} "${pin.title}": ${pin.integration} "${name(pin.loginId)}"; ${facts.join("; ")}`
+    return `- ${pin.sessionId}${pin.t3ThreadId ? ` (T3 thread ${pin.t3ThreadId})` : ""} "${pin.title}": ${pin.integration} ${follows ? "follows the default account" : `"${name(pin.loginId)}"`}; ${facts.join("; ")}`
   })
   return [`${machine.name}:`, ...(lines.length ? lines : ["- none"])].join("\n")
 }

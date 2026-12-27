@@ -1,5 +1,5 @@
 import type { Plugin } from "@opencode/plugin"
-import { BACKUPS_KEY, canReplace, METADATA_KEY, readBackups, readPins, type CredentialConnection } from "./rpc.ts"
+import { BACKUPS_KEY, canReplace, METADATA_KEY, PREFERRED_KEY, readLists, readPins, type CredentialConnection } from "./rpc.ts"
 import { subscriptionOf, thisMachine, usedUp } from "./display.ts"
 import type { Credential } from "./swap.ts"
 import { delegators, T3_HOME } from "./t3.ts"
@@ -15,7 +15,20 @@ export interface Pinned {
 interface Pin {
   account?: string
   backups: string[]
+  /** The used-up accounts it left. The Tally server returns the thread to one after a reset, even one without a pin. */
+  preferred: string[]
 }
+
+const UNPINNED: Pin = { backups: [], preferred: [] }
+
+const readPin = (metadata: Readonly<Record<string, unknown>> | undefined, integrationID: string): Pin => ({
+  account: readPins(metadata)[integrationID],
+  backups: readLists(metadata, BACKUPS_KEY)[integrationID] ?? [],
+  preferred: readLists(metadata, PREFERRED_KEY)[integrationID] ?? [],
+})
+
+// How far above the threshold an account must be to return to it, as in the server's returnMargin.
+const RETURN_MARGIN = 5
 
 /** An expected refusal, with a message written for the user. */
 export class Refused extends Error {}
@@ -94,17 +107,21 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
     const result = writes.then(async () => {
       const session = await root(sessionID)
       const pins = readPins(session.metadata)
-      const backups = readBackups(session.metadata)
-      const current: Pin = { account: pins[integrationID], backups: backups[integrationID] ?? [] }
+      const backups = readLists(session.metadata, BACKUPS_KEY)
+      const preferred = readLists(session.metadata, PREFERRED_KEY)
+      const current = readPin(session.metadata, integrationID)
       const pin = change(current)
       if (pin === current) return { rootID: session.id, pin, changed: false }
       delete pins[integrationID]
       delete backups[integrationID]
+      delete preferred[integrationID]
       if (pin.account) pins[integrationID] = pin.account
       if (pin.backups.length) backups[integrationID] = pin.backups
-      const { [METADATA_KEY]: _pins, [BACKUPS_KEY]: _backups, ...metadata } = session.metadata ?? {}
+      if (pin.preferred.length) preferred[integrationID] = pin.preferred
+      const { [METADATA_KEY]: _pins, [BACKUPS_KEY]: _backups, [PREFERRED_KEY]: _preferred, ...metadata } = session.metadata ?? {}
       if (Object.keys(pins).length) metadata[METADATA_KEY] = pins
       if (Object.keys(backups).length) metadata[BACKUPS_KEY] = backups
+      if (Object.keys(preferred).length) metadata[PREFERRED_KEY] = preferred
       await ctx.session.update({ sessionID: session.id, metadata })
       return { rootID: session.id, pin, changed: true }
     })
@@ -115,19 +132,20 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
   const resolve = (connection: CredentialConnection) =>
     ctx.integration.connection.resolve(connection).catch(() => undefined)
 
-  /** The backups Tally doesn't show as used up, or all of them when it doesn't answer. API keys come last. */
-  const withAllowance = async (integrationID: string, backups: CredentialConnection[]) => {
-    const isKey = (backup: CredentialConnection) => Number(backup.method === "key")
-    const ordered = backups.toSorted((a, b) => isKey(a) - isKey(b))
-    const state = backups.length ? await tally.state().catch(() => undefined) : undefined
+  /** Tells whether Tally shows an account as used up. Undefined without a reading to rely on. */
+  const readUsedUp = async (integrationID: string) => {
+    const state = await tally.state().catch(() => undefined)
     const machine = state && thisMachine(state)
-    if (!machine) return ordered
-    const threshold = machine.failover.find((rule) => rule.integration === integrationID)?.thresholdPercent ?? 0
-    return ordered.filter((backup) => {
-      const login = machine.logins.find(({ id }) => id === backup.id)
-      const subscription = login && subscriptionOf(state, login)
-      return !subscription || !usedUp(subscription, threshold)
-    })
+    const threshold = machine?.failover.find((rule) => rule.integration === integrationID)?.thresholdPercent ?? 0
+    return (id: string, margin = 0) => {
+      const login = machine?.logins.find((item) => item.id === id)
+      const subscription = state && login && subscriptionOf(state, login)
+      if (!subscription?.usage) return undefined
+      if (usedUp(subscription, threshold + margin)) return true
+      // An unused account's token expires, so that error is normal. Any other one means the account may not work.
+      const { error } = subscription.reading
+      return error && error.code !== "credentials_expired" ? undefined : false
+    }
   }
 
   const fallBack: Accounts["fallBack"] = async (sessionID, integrationID, pinned, reason) => {
@@ -135,36 +153,61 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
     const { name, active, accounts } = details
     const isDefault = active?.type === "credential" && active.id === pinned.id
     const pinnedSession = await holder(sessionID, integrationID)
-    const saved = (readBackups(pinnedSession.metadata)[integrationID] ?? []).flatMap((id) =>
-      accounts.filter((item) => item.id === id && id !== pinned.id && canReplace(integrationID, item, active)),
-    )
-    let backup: CredentialConnection | undefined
-    for (const candidate of await withAllowance(integrationID, saved)) {
+    const before = readPin(pinnedSession.metadata, integrationID)
+    const order = [...new Set([...before.preferred, pinned.id, ...before.backups])]
+    const isUsedUp = await readUsedUp(integrationID)
+    const isKey = (item: CredentialConnection) => item.method === "key"
+    const candidates = order
+      .flatMap((id) => accounts.filter((item) => item.id === id && id !== pinned.id && canReplace(integrationID, item, active)))
+      // The thread left its preferred subscriptions because they were used up, so only a reading can bring one back.
+      .filter((item) =>
+        before.preferred.includes(item.id) && !isKey(item) ? isUsedUp(item.id, RETURN_MARGIN) === false : !isUsedUp(item.id),
+      )
+      // API keys come last, because they bill per token.
+      .toSorted((a, b) => Number(isKey(a)) - Number(isKey(b)))
+    let next: CredentialConnection | undefined
+    for (const candidate of candidates) {
       if (!(await resolve(candidate))) continue
-      backup = candidate
+      next = candidate
       break
     }
-    // Pinning the default keeps the backups, which can work again after a reset or an outage. An API key is only followed:
+    // An account that refuses without being used up still seems to have allowance, so the server would send the thread
+    // straight back to it. It leaves the order.
+    const others = order.filter((id) => (id === pinned.id ? isUsedUp(id) : accounts.some((item) => item.id === id)))
+    // Pinning the default keeps the others, which can work again after a reset or an outage. An API key is only followed:
     // it has no limit that would ever move the thread off it.
-    const keepsBackups = saved.length > 0 && active?.type === "credential" && active.method !== "key"
-    const account = backup ?? (keepsBackups ? active : undefined)
+    const keepsOrder = others.some((id) => id !== pinned.id) || before.preferred.length > 0
+    const account = next ?? (keepsOrder && active?.type === "credential" && !isKey(active) ? active : undefined)
+    let replaced = false
     // Subagents share the pin and can fail together; only the first one reports it.
     const { rootID, pin, changed } = await write(pinnedSession.id, integrationID, (current) => {
-      if (current.account !== pinned.id || (!backup && isDefault)) return current
-      // The account it leaves isn't kept, so accounts that all refuse can't pass a request around forever.
-      const backups = current.backups.filter((id) => id !== account?.id && saved.some((item) => item.id === id))
-      return account ? { account: account.id, backups } : { backups: [] }
+      if (current.account !== pinned.id || (!next && isDefault)) return current
+      replaced = JSON.stringify(current) !== JSON.stringify(before)
+      if (replaced) return current
+      const rest = others.filter((id) => id !== account?.id)
+      const position = account && order.includes(account.id) ? order.indexOf(account.id) : order.length
+      const isKeyID = (id: string) => accounts.some((item) => item.id === id && isKey(item))
+      // A subscription skipped for another reason than its usage goes behind, for the same reason as above.
+      const preferred = rest.filter(
+        (id) => order.indexOf(id) < position && (before.preferred.includes(id) || isUsedUp(id) || isKeyID(id)),
+      )
+      // First in the order, a key would look like the user's choice, and the server would never leave it.
+      if (next && isKey(next) && !preferred.length) return { account: next.id, backups: [], preferred: rest }
+      return { account: account?.id, backups: account ? rest.filter((id) => !preferred.includes(id)) : [], preferred }
     })
+    if (replaced) return fallBack(sessionID, integrationID, pinned, reason)
     if (!changed) return pin.account !== pinned.id
     // A parent's pin that names the refused account too is moved, and reported, when the retry fails.
     if (!account && readPins((await holder(rootID, integrationID)).metadata)[integrationID] === pinned.id) return true
     const left = pinned.label ? `${name} account "${pinned.label}"` : `The ${name} account this thread was using`
-    const next = backup
-      ? `its backup, "${label(backup)}"`
+    const uses = next
+      ? before.preferred.includes(next.id)
+        ? `"${label(next)}" again`
+        : `its backup, "${label(next)}"`
       : account
         ? `the default account, "${label(account)}"`
         : await followed(rootID, details)
-    const message = `${left} ${reason}. This thread now uses ${next}.`
+    const message = `${left} ${reason}. This thread now uses ${uses}.`
     await ctx.session.synthetic({
       sessionID: rootID,
       text: `<account-notice>${message} Mention this to the user in one sentence in your next reply. It needs no other action.</account-notice>`,
@@ -179,7 +222,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
     if (!id) return undefined
     const { active, accounts } = await integration(integrationID)
     const connection = accounts.find((item) => item.id === id)
-    // Ends because each move uses up a backup.
+    // Ends because each account it leaves is used up or out of the order.
     const next = async (reason: string) =>
       (await fallBack(sessionID, integrationID, connection ?? { id }, reason)) ? pinned(sessionID, integrationID) : undefined
     if (!connection) return next("was removed")
@@ -203,7 +246,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
       const details = await integration(integrationID)
       const { name, active, accounts } = details
       if (credentialID === null) {
-        await write(sessionID, integrationID, () => ({ backups: [] }))
+        await write(sessionID, integrationID, () => UNPINNED)
         return `For ${name}, this thread uses ${await followed(sessionID, details)}.`
       }
       const account = accounts.find((item) => item.id === credentialID)
@@ -212,7 +255,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
         throw new Refused(
           `"${account.label}" signs in a different way from the default ${name} account, "${label(active)}", so a thread can't switch to it.`,
         )
-      await write(sessionID, integrationID, () => ({ account: account.id, backups: [] }))
+      await write(sessionID, integrationID, () => ({ ...UNPINNED, account: account.id }))
       return `This thread and the agents it starts use the ${name} account "${account.label}".`
     },
 
