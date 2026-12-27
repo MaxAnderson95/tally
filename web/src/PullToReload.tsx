@@ -19,6 +19,7 @@ export function PullToReload() {
     let loading = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const begin = (event: TouchEvent) => {
+      if (start) return cancel();
       if (
         loading ||
         window.scrollY > 0 ||
