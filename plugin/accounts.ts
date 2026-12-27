@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin"
 import { BACKUPS_KEY, canReplace, METADATA_KEY, readBackups, readPins, type CredentialConnection } from "./rpc.ts"
 import { subscriptionOf, thisMachine, usedUp } from "./display.ts"
 import type { Credential } from "./swap.ts"
+import { delegators, T3_HOME } from "./t3.ts"
 import type { Tally } from "./tally.ts"
 
 export type Context = Pick<Parameters<Plugin.Plugin["setup"]>[0], "integration" | "session">
@@ -19,11 +20,14 @@ interface Pin {
 /** An expected refusal, with a message written for the user. */
 export class Refused extends Error {}
 
-/** Owns which saved account each thread uses. A thread is a root session with its subagents. */
+/**
+ * Owns which saved account each thread uses. A thread is a root session with its subagents. One that T3 Code delegated
+ * uses the pin of the thread that started it, for every integration it has no pin of its own on.
+ */
 export interface Accounts {
   /** Integrations with at least two saved accounts, and the account this session's thread is pinned to on each. */
   list(sessionID: string): Promise<{ id: string; name: string; accounts: CredentialConnection[]; pinned?: string }[]>
-  /** Pins the thread without backups, or returns it to the default with `null`. Resolves to a sentence for the user. */
+  /** Pins the thread without backups, or removes its own pin with `null`. Resolves to a sentence for the user. */
   set(sessionID: string, integrationID: string, credentialID: string | null): Promise<string>
   /** The usable account a session is pinned to, after moving the thread past any that can't be used. */
   pinned(sessionID: string, integrationID: string): Promise<Pinned | undefined>
@@ -42,11 +46,22 @@ export interface Accounts {
 // Every location's plugin instance shares this process and can write the same session.
 let writes: Promise<unknown> = Promise.resolve()
 
-export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accounts {
+export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T3_HOME): Accounts {
   const root = async (sessionID: string) => {
     let session = await ctx.session.get({ sessionID })
     while (session.parentID) session = await ctx.session.get({ sessionID: session.parentID })
     return session
+  }
+
+  /** The root session whose pin a session uses: its own, else the nearest pinned one that delegated to it. */
+  const holder = async (sessionID: string, integrationID: string) => {
+    const own = await root(sessionID)
+    if (readPins(own.metadata)[integrationID]) return own
+    for (const id of await delegators(own.id, t3)) {
+      const parent = await root(id).catch(() => undefined)
+      if (parent && readPins(parent.metadata)[integrationID]) return parent
+    }
+    return own
   }
 
   const integration = async (integrationID: string) => {
@@ -62,6 +77,14 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
 
   const label = (connection: { type: string; label?: string; name?: string } | undefined) =>
     connection?.label ?? connection?.name ?? "none"
+
+  /** The account a thread without its own pin uses, in words. */
+  const followed = async (sessionID: string, { id, active, accounts }: Awaited<ReturnType<typeof integration>>) => {
+    const inherited = readPins((await holder(sessionID, id)).metadata)[id]
+    return inherited
+      ? `its parent thread's account, "${label(accounts.find((item) => item.id === inherited))}"`
+      : `the default account, "${label(active)}"`
+  }
 
   /**
    * Applies `change` to the thread's pin, unless it returns the pin it was given. Metadata updates replace the whole
@@ -108,9 +131,11 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
   }
 
   const fallBack: Accounts["fallBack"] = async (sessionID, integrationID, pinned, reason) => {
-    const { name, active, accounts } = await integration(integrationID)
+    const details = await integration(integrationID)
+    const { name, active, accounts } = details
     const isDefault = active?.type === "credential" && active.id === pinned.id
-    const saved = (readBackups((await root(sessionID)).metadata)[integrationID] ?? []).flatMap((id) =>
+    const pinnedSession = await holder(sessionID, integrationID)
+    const saved = (readBackups(pinnedSession.metadata)[integrationID] ?? []).flatMap((id) =>
       accounts.filter((item) => item.id === id && id !== pinned.id && canReplace(integrationID, item, active)),
     )
     let backup: CredentialConnection | undefined
@@ -124,7 +149,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
     const keepsBackups = saved.length > 0 && active?.type === "credential" && active.method !== "key"
     const account = backup ?? (keepsBackups ? active : undefined)
     // Subagents share the pin and can fail together; only the first one reports it.
-    const { rootID, pin, changed } = await write(sessionID, integrationID, (current) => {
+    const { rootID, pin, changed } = await write(pinnedSession.id, integrationID, (current) => {
       if (current.account !== pinned.id || (!backup && isDefault)) return current
       // The account it leaves isn't kept, so accounts that all refuse can't pass a request around forever.
       const backups = current.backups.filter((id) => id !== account?.id && saved.some((item) => item.id === id))
@@ -132,7 +157,11 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
     })
     if (!changed) return pin.account !== pinned.id
     const left = pinned.label ? `${name} account "${pinned.label}"` : `The ${name} account this thread was using`
-    const next = backup ? `its backup, "${label(backup)}"` : `the default account, "${label(active)}"`
+    const next = backup
+      ? `its backup, "${label(backup)}"`
+      : account
+        ? `the default account, "${label(account)}"`
+        : await followed(rootID, details)
     const message = `${left} ${reason}. This thread now uses ${next}.`
     await ctx.session.synthetic({
       sessionID: rootID,
@@ -144,7 +173,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
   }
 
   const pinned: Accounts["pinned"] = async (sessionID, integrationID) => {
-    const id = readPins((await root(sessionID)).metadata)[integrationID]
+    const id = readPins((await holder(sessionID, integrationID)).metadata)[integrationID]
     if (!id) return undefined
     const { active, accounts } = await integration(integrationID)
     const connection = accounts.find((item) => item.id === id)
@@ -159,21 +188,21 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
 
   return {
     async list(sessionID) {
-      const pins = readPins((await root(sessionID)).metadata)
       const { data } = await ctx.integration.list()
-      return data.flatMap((item) => {
-        const accounts = item.connections.filter(
-          (connection): connection is CredentialConnection => connection.type === "credential",
-        )
-        return accounts.length < 2 ? [] : [{ id: item.id, name: item.name, accounts, pinned: pins[item.id] }]
+      const items = data.map(async ({ id, name, connections }) => {
+        const accounts = connections.filter((item): item is CredentialConnection => item.type === "credential")
+        if (accounts.length < 2) return []
+        return [{ id, name, accounts, pinned: readPins((await holder(sessionID, id)).metadata)[id] }]
       })
+      return (await Promise.all(items)).flat()
     },
 
     async set(sessionID, integrationID, credentialID) {
-      const { name, active, accounts } = await integration(integrationID)
+      const details = await integration(integrationID)
+      const { name, active, accounts } = details
       if (credentialID === null) {
         await write(sessionID, integrationID, () => ({ backups: [] }))
-        return `This thread follows the default ${name} account, "${label(active)}".`
+        return `For ${name}, this thread uses ${await followed(sessionID, details)}.`
       }
       const account = accounts.find((item) => item.id === credentialID)
       if (!account) throw new Refused(`That ${name} account is no longer saved.`)
@@ -182,7 +211,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">): Accou
           `"${account.label}" signs in a different way from the default ${name} account, "${label(active)}", so a thread can't switch to it.`,
         )
       await write(sessionID, integrationID, () => ({ account: account.id, backups: [] }))
-      return `This thread uses the ${name} account "${account.label}". Other threads are unchanged.`
+      return `This thread and its subagents use the ${name} account "${account.label}". Other threads are unchanged.`
     },
 
     pinned,

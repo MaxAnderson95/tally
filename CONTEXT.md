@@ -13,7 +13,9 @@ _Avoid_: credential, connection
 
 **Active Login**: The Login that OpenCode uses by default for a provider on one Machine.
 
-**Thread pin**: A choice of Login for one OpenCode thread, which overrides the Active Login. Distinct from **Pin**.
+**Thread pin**: A choice of Login for one OpenCode thread, which overrides the Active Login. Its subagents and Delegates use it too. Distinct from **Pin**.
+
+**Delegate**: A T3 Code thread that another thread started as its subagent. OpenCode sees it as an unrelated thread, so it can also have its own Thread pin.
 
 **Backup**: A Login that a pinned thread moves to when its Subscription is nearly used up. A Thread pin can name several, best first.
 
