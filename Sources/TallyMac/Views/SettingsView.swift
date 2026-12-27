@@ -147,14 +147,34 @@ private struct GeneralPane: View {
                         }
                     }
                 }
+                Hairline()
+                row {
+                    let alerts = session.notifications
+                    let blocked = alerts.isOn && alerts.isBlocked
+                    SettingRow("Failover notifications", note: blocked
+                        ? "Allow notifications for Tally in System Settings."
+                        : alerts.problem ?? "Notify me when Tally switches accounts automatically on any machine.") {
+                        HStack(spacing: 10) {
+                            if blocked {
+                                Button("Open System Settings") {
+                                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
+                                }.buttonStyle(.tally)
+                            }
+                            Switch("Failover notifications", isOn: .command(alerts.isOn) { enabled in Task { await alerts.set(enabled) } })
+                                .disabled(alerts.isRequesting)
+                        }
+                    }
+                }
             }
             Titled("Server") { Panel { server } }
             Titled("Updates") { Panel { updates } }
         }
         .onAppear { loginItem.read() }
+        .task { await session.notifications.readPermission() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             // The person may come back from System Settings.
             loginItem.read()
+            Task { await session.notifications.readPermission() }
             Task { await service.check() }
         }
     }

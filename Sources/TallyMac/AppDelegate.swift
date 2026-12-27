@@ -1,10 +1,11 @@
 import AppKit
 import SwiftUI
 import TallyClient
+import UserNotifications
 
 /// The menu bar item, the popover below it and the settings window.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
     private let model = AppModel()
     private var item: NSStatusItem!
     private let label = MenuBarHostingView(rootView: MenuBarLabel(state: nil, now: .now))
@@ -13,6 +14,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private let settingsNavigator = Navigator(.settings)
     private var settingsWindow: NSWindow?
     private var monitors: [Any] = []
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .list]
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.mainMenu = mainMenu()
