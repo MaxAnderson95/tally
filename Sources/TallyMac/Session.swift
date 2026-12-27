@@ -21,6 +21,7 @@ final class Session {
     }
 
     let tally: Tally
+    let notifications: FailoverNotifications
     private(set) var now: Date
     private(set) var isBusy = false
     var notice: Notice?
@@ -35,8 +36,9 @@ final class Session {
 
     @ObservationIgnored private let clock: () -> Date
 
-    init(tally: Tally, clock: @escaping () -> Date = Date.init) {
+    init(tally: Tally, notifications: FailoverNotifications = FailoverNotifications(), clock: @escaping () -> Date = Date.init) {
         self.tally = tally
+        self.notifications = notifications
         self.clock = clock
         now = clock()
     }

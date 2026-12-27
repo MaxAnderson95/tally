@@ -34,6 +34,11 @@ final class AppModel {
         if isReleased { loginItem.setUp() }
         tally.start()
         Task { [session] in await session.run() }
+        Task { [tally, session] in
+            for await state in Observations({ tally.state }) {
+                if let state { await session.notifications.receive(state) }
+            }
+        }
         Task { [tally, service] in
             // A server that stops, starts or is turned off in System Settings shows up as a change of connection.
             for await (_, server) in Observations({ (tally.connection, tally.server) }) where server == .local {

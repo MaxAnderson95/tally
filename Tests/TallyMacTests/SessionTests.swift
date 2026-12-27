@@ -128,6 +128,66 @@ struct SessionTests {
         }
     }
 
+    @Test func failoverAlertsFollowNewSwitchesOnly() async throws {
+        let suite = "tally-mac-tests-\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var sent: [String] = []
+        let system = FailoverNotifications.System(request: { true }, denied: { false }, post: { sent.append("\($0): \($1)") })
+        let alerts = FailoverNotifications(defaults: defaults, system: system)
+        #expect(!alerts.isOn)
+        await alerts.set(true)
+        #expect(FailoverNotifications(defaults: defaults, system: system).isOn)
+
+        var demo = try Demo()
+        func switched(_ minute: Int, returning: Bool = false) throws -> TallyState {
+            demo.editRule("anthropic", on: laptop) { rule in
+                rule["last"] = [
+                    "at": "2026-12-01T12:0\(minute):00Z",
+                    "fromLoginId": returning ? "cred_personal_laptop" : "cred_work_laptop",
+                    "toLoginId": returning ? "cred_work_laptop" : "cred_personal_laptop",
+                    "reason": returning ? "Work has allowance again." : "Limit reached.",
+                ]
+            }
+            return try demo.state()
+        }
+        let history = try switched(1)
+        await alerts.receive(history)
+        demo.edit("machines", where: { $0["id"] as? String == laptop }) { machine in
+            machine["logins"] = (machine["logins"] as! [Demo.Object]).map { login in
+                var login = login
+                if login["integration"] as? String == "anthropic" { login["active"] = login["label"] as? String == "Work" }
+                return login
+            }
+        }
+        await alerts.receive(try demo.state())
+        #expect(sent.isEmpty)
+        let next = try switched(2)
+        await alerts.receive(next)
+        await alerts.receive(history)
+        await alerts.receive(next)
+        await alerts.receive(try switched(3, returning: true))
+        #expect(sent == [
+            "Claude failover on Laptop: Switched from Work to Personal. Limit reached.",
+            "Claude failover on Laptop: Switched from Personal to Work. Work has allowance again.",
+        ])
+        await alerts.set(false)
+        let muted = try switched(4)
+        await alerts.receive(muted)
+        await alerts.set(true)
+        await alerts.receive(muted)
+        #expect(sent.count == 2)
+    }
+
+    @Test func notificationsReflectChangesInSystemSettings() async {
+        let suite = "tally-mac-tests-\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let alerts = FailoverNotifications(defaults: defaults, system: .init(request: { false }, denied: { false }, post: { _, _ in }))
+        await alerts.set(true)
+        #expect(alerts.isBlocked)
+        await alerts.readPermission()
+        #expect(alerts.isOn && !alerts.isBlocked)
+    }
+
     @Test func theLoginItemIsTurnedOnOnlyOnce() {
         let suite = "tally-mac-tests-\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
