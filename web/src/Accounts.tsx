@@ -576,7 +576,11 @@ export function Accounts() {
     <>
       <h1 className="sr">Accounts</h1>
       {urgent.length > 0 && (
-        <div className="urgent-list">
+        <section className="panel device urgent-list">
+          <h2>
+            <Icon name="alert" size={21} />
+            Warnings
+          </h2>
           {urgent.map((row) => (
             <div key={slot(row.m, row.p)} className="urgent-line">
               <span>
@@ -586,7 +590,7 @@ export function Accounts() {
               <UseAnother {...row} choose={() => choose({ machine: row.m.id, p: row.p })} />
             </div>
           ))}
-        </div>
+        </section>
       )}
       <div className="fleet">
         {groups.map(({ m, rows }) => {
