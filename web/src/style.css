@@ -33,6 +33,7 @@
   color: var(--ink);
   font: 500 0.9375rem/1.45 var(--font);
   overflow-y: scroll;
+  overscroll-behavior-y: contain;
   scroll-padding-block: 5rem;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
@@ -634,6 +635,10 @@ thead {
   :root {
     --header-height: 56px;
   }
+  /* iOS blurs a strip just below the status bar in a home-screen app, so the logo starts clear of it. */
+  header {
+    padding-top: calc(16px + env(safe-area-inset-top));
+  }
   nav {
     position: fixed;
     bottom: 0;
@@ -744,8 +749,36 @@ html:has(dialog[open]) body > .toast {
 .panel:has(table) {
   overflow: clip;
 }
-.rule li .tools button:disabled {
+.tools button:disabled:not([aria-busy="true"]) {
   opacity: 0.45;
+}
+.pull {
+  position: fixed;
+  z-index: 4;
+  inset: calc(8px + env(safe-area-inset-top)) 0 auto;
+  margin: auto;
+  width: fit-content;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--sheet);
+  border: 1px solid light-dark(var(--edge), #576c8c);
+  border-radius: 99px;
+  box-shadow: 0 8px 32px #081b3033;
+  font-size: 0.87rem;
+  pointer-events: none;
+}
+.pull svg {
+  color: var(--accent);
+}
+.pull[data-state="ready"] svg {
+  transform: rotate(180deg);
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
 }
 .grip {
   cursor: grab;
@@ -787,6 +820,13 @@ html:has(dialog[open]) body > .toast {
   }
   .chart i {
     transition: transform 180ms var(--ease);
+  }
+  .pull svg {
+    transition: transform 150ms var(--ease);
+  }
+  .pull[data-state="loading"] svg,
+  button[aria-busy="true"] svg {
+    animation: spin 700ms linear infinite;
   }
   dialog[open],
   .toast {

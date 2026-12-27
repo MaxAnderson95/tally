@@ -4,7 +4,8 @@ import { createPortal } from "react-dom";
 import { api, ApiError, type Client, type State } from "./api";
 import { followState, type Connection } from "./stream";
 import icon from "./icons/favicon.svg";
-import { Icon, Session, usable, type Undo } from "./ui";
+import { Icon, Modal, Session, usable, type Undo } from "./ui";
+import { PullToReload } from "./PullToReload";
 import "./style.css";
 import { old } from "./quota";
 import { Accounts } from "./Accounts";
@@ -63,6 +64,8 @@ function App() {
     }
   }, [page]);
   const [busy, pending] = useState(false);
+  const [asking, ask] = useState(false);
+  const [refreshing, refresh] = useState(false);
   const [revision, bump] = useState(0);
   const [notice, notify] = useState<{ message: string; undo?: Undo; error?: boolean }>();
   const [now, tick] = useState(Date.now);
@@ -102,7 +105,13 @@ function App() {
       },
     });
     const timer = setInterval(() => tick(Date.now()), 15000);
+    // A phone suspends the app and can drop its stream without saying so.
+    const visible = () => {
+      if (!document.hidden) stream.reopen();
+    };
+    document.addEventListener("visibilitychange", visible);
     return () => {
+      document.removeEventListener("visibilitychange", visible);
       clearInterval(timer);
       stream.stop();
     };
@@ -271,14 +280,9 @@ function App() {
               className="icon"
               title="Refresh usage"
               aria-label="Refresh usage"
-              disabled={locked}
-              onClick={() =>
-                void run(async () => {
-                  const s = await api.refresh();
-                  bump((n) => n + 1);
-                  return s;
-                }, "Usage refreshed")
-              }
+              aria-busy={refreshing}
+              disabled={locked && !readonly}
+              onClick={() => ask(true)}
             >
               <Icon name="refresh" />
             </button>
@@ -294,6 +298,46 @@ function App() {
         )}
         <View />
       </main>
+      {asking && readonly && (
+        <Modal title="This device is read-only" close={() => ask(false)}>
+          <p>
+            It can’t ask providers for fresh usage. Pair it again with full access from the Machines
+            page of a device that has it, or run <code>tally pair</code>.
+          </p>
+          <div className="actions">
+            <button onClick={() => ask(false)}>Close</button>
+          </div>
+        </Modal>
+      )}
+      {asking && !readonly && (
+        <Modal title="Ask providers for fresh usage?" close={() => ask(false)}>
+          <div className="stack">
+            <p>
+              Tally checks every two minutes on its own. This asks now. Accounts read in the last 15
+              seconds, or waiting after a failure, are skipped.
+            </p>
+            <p>Pulling down or reloading the page only shows Tally’s saved readings.</p>
+          </div>
+          <div className="actions">
+            <button onClick={() => ask(false)}>Cancel</button>
+            <button
+              className="primary"
+              disabled={locked}
+              onClick={() => {
+                ask(false);
+                refresh(true);
+                void run(async () => {
+                  const s = await api.refresh();
+                  bump((n) => n + 1);
+                  return s;
+                }, "Usage refreshed").finally(() => refresh(false));
+              }}
+            >
+              Refresh usage
+            </button>
+          </div>
+        </Modal>
+      )}
       {notice &&
         createPortal(
           <div className="toast" role={notice.error ? "alert" : "status"}>
@@ -320,4 +364,9 @@ function App() {
     </Session>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root")!).render(
+  <>
+    <PullToReload />
+    <App />
+  </>,
+);

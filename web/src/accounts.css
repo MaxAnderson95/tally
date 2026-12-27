@@ -276,11 +276,15 @@ button.inspect {
 }
 @media (width < 44em) {
   .urgent-list {
-    display: grid;
-    margin-top: 10px;
-    gap: 6px;
+    display: block;
+    margin-top: 12px;
+    --inset: 15px;
+  }
+  .urgent-list h2 svg {
+    color: var(--warning);
   }
   .urgent-line {
+    padding: 12px var(--inset);
     display: flex;
     align-items: center;
     justify-content: space-between;
