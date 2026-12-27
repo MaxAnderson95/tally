@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite"
 export const T3_HOME = join(homedir(), ".t3")
 
 // T3 Code names a fork's source as its parent too, so only "subagent" is a delegation. A thread that lost its session
-// has several, and the newest is the one it uses.
+// has several, and the newest is the one it uses. The depth limit ends a loop in damaged data.
 const PARENTS = `
 WITH RECURSIVE line(thread_id, depth) AS (
   SELECT thread_id, 0 FROM orchestration_v2_projection_provider_threads
@@ -15,7 +15,7 @@ WITH RECURSIVE line(thread_id, depth) AS (
   UNION
   SELECT json_extract(payload_json, '$.lineage.parentThreadId'), depth + 1
   FROM orchestration_v2_projection_threads JOIN line USING (thread_id)
-  WHERE json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent')
+  WHERE json_extract(payload_json, '$.lineage.relationshipToParent') = 'subagent' AND depth < 50)
 SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS session, max(json_extract(payload_json, '$.updatedAt'))
 FROM line JOIN orchestration_v2_projection_provider_threads USING (thread_id)
 WHERE depth > 0 AND provider = 'opencode' AND session IS NOT NULL

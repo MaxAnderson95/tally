@@ -184,7 +184,7 @@ export interface paths {
          */
         put: operations["pinThread"];
         post?: never;
-        /** Return a thread to the machine's active account */
+        /** Remove a thread's own pin */
         delete: operations["unpinThread"];
         options?: never;
         head?: never;

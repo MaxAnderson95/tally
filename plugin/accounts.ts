@@ -156,6 +156,8 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
       return account ? { account: account.id, backups } : { backups: [] }
     })
     if (!changed) return pin.account !== pinned.id
+    // A parent's pin that names the refused account too is moved, and reported, when the retry fails.
+    if (!account && readPins((await holder(rootID, integrationID)).metadata)[integrationID] === pinned.id) return true
     const left = pinned.label ? `${name} account "${pinned.label}"` : `The ${name} account this thread was using`
     const next = backup
       ? `its backup, "${label(backup)}"`
@@ -211,7 +213,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
           `"${account.label}" signs in a different way from the default ${name} account, "${label(active)}", so a thread can't switch to it.`,
         )
       await write(sessionID, integrationID, () => ({ account: account.id, backups: [] }))
-      return `This thread and its subagents use the ${name} account "${account.label}". Other threads are unchanged.`
+      return `This thread and the agents it starts use the ${name} account "${account.label}".`
     },
 
     pinned,

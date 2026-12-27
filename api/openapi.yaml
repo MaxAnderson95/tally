@@ -138,7 +138,7 @@ paths:
         default: { $ref: '#/components/responses/Error' }
     delete:
       operationId: unpinThread
-      summary: Return a thread to the machine's active account
+      summary: Remove a thread's own pin
       parameters:
         - { $ref: '#/components/parameters/machineId' }
         - { $ref: '#/components/parameters/threadId' }

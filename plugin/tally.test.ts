@@ -176,7 +176,7 @@ describe("tools", () => {
     const text = await tools()("tally_usage")
     expect(text.match(/work@example.com/g)).toHaveLength(1)
     expect(text).toContain('on devbox as "Work", mac as "Work" (active)')
-    expect(text).toContain('This thread: pinned to "Personal" for anthropic')
+    expect(text).toContain('This thread: uses "Personal" for anthropic')
     expect(await tools(offline())("tally_usage")).toBe("Usage is not available. Tally is not running at http://127.0.0.1:1.")
   })
 

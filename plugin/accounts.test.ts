@@ -250,6 +250,7 @@ describe("T3 Code delegates", () => {
     const result = harness({ t3 })
     for (const id of ["helper", "deep", "fork", "launched"]) result.sessions.set(id, { id })
     result.sessions.set("inner", { id: "inner", parentID: "helper" })
+    result.sessions.set("native", { id: "native", parentID: "deep" })
     result.integration.connections.push(third as never)
     const uses = async (id: string) => (await result.accounts.pinned(id, "anthropic"))?.connection.label
     return { ...result, uses }
@@ -267,7 +268,8 @@ describe("T3 Code delegates", () => {
     for (const data of ["userdata", "serve/userdata"]) {
       const { accounts, uses } = delegates(t3Code(threads, data))
       await accounts.set("root", "anthropic", "cred_home")
-      expect(await Promise.all(["helper", "inner", "deep"].map(uses))).toEqual(["Personal", "Personal", "Personal"])
+      const below = await Promise.all(["helper", "inner", "deep", "native"].map(uses))
+      expect(below).toEqual(["Personal", "Personal", "Personal", "Personal"])
       expect(await Promise.all(["fork", "launched"].map(uses))).toEqual([undefined, undefined])
       expect((await accounts.list("deep"))[0]?.pinned).toBe("cred_home")
 
@@ -306,13 +308,28 @@ describe("T3 Code delegates", () => {
     ])
   })
 
-  test("use the default when T3 Code or a parent's session is missing, or its tables are different", async () => {
+  test("report only the parent's move when both are pinned to the refused account", async () => {
+    const { accounts, sessions, notices, uses } = delegates(t3Code(threads))
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_third"] },
+    }
+    await accounts.set("helper", "anthropic", "cred_home")
+    // The request, and its retry.
+    for (let attempt = 0; attempt < 2; attempt++)
+      expect(await accounts.fallBack("helper", "anthropic", home, "is out of usage")).toBe(true)
+    expect(await uses("helper")).toBe("Third")
+    expect(notices.map(({ sessionID }) => sessionID)).toEqual(["root"])
+  })
+
+  test("use the default when T3 Code or a parent's session is missing, its tables are different or its threads form a loop", async () => {
     const changed = t3Code(threads)
     const db = new DatabaseSync(join(changed, "userdata", "statev2.sqlite"))
     db.exec("DROP TABLE orchestration_v2_projection_threads")
     db.close()
     const deleted = t3Code({ parent: { sessions: ["gone"] }, helper: { sessions: ["helper"], parent: "parent" } })
-    for (const t3 of [changed, deleted, join(temporary, "absent")]) {
+    const loop = t3Code({ one: { sessions: ["helper"], parent: "two" }, two: { sessions: [], parent: "one" } })
+    for (const t3 of [changed, deleted, loop, join(temporary, "absent")]) {
       const { accounts, notices, uses } = delegates(t3)
       await accounts.set("root", "anthropic", "cred_home")
       expect(await Promise.all(["root", "helper"].map(uses))).toEqual(["Personal", undefined])

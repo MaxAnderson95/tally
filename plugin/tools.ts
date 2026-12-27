@@ -120,7 +120,7 @@ async function ownPins(accounts: Accounts, sessionID: string): Promise<string> {
     const account = accounts.find((item) => item.id === pinned)
     return account ? [`"${account.label}" for ${id}`] : []
   })
-  return `This thread: ${pins.length ? `pinned to ${pins.join(", ")}` : "follows this machine's active accounts"}`
+  return `This thread: ${pins.length ? `uses ${pins.join(", ")}` : "follows this machine's active accounts"}`
 }
 
 // These hand out or manage tokens, which must never reach the model.
@@ -232,7 +232,7 @@ export function addTools(tools: ToolEditor, tally: Tally, accounts: Accounts) {
     name: "tally_pin_threads",
     description: [
       "Make threads and their subagents use one account, whichever is the default, starting with the next model request. Replaces their earlier pin for that provider, backups included.",
-      "T3 Code delegates on the same machine use it too, at any depth and from their first request, and follow later changes. A delegate's own pin wins for that provider.",
+      "T3 Code delegates on the same machine use it too, unless they have their own pin.",
       "Backups are tried in order when the account is used up. A thread leaves an account with extra usage on before it bills, for the default account when no backup has usage left.",
       PERMISSION,
     ].join(" "),
