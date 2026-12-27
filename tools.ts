@@ -112,7 +112,7 @@ const unpin = (tally: Tally, input: { threads: string[]; provider?: string; mach
     const chosen = [...integrations].filter((integration) => !input.provider || same(integration, input.provider))
     if (!chosen.length) throw new Refused(`This machine has no ${input.provider ?? "saved"} account.`)
     for (const integration of chosen) await tally.unpinThread(machine.id, thread, integration)
-    return `follows the active ${input.provider ? `${chosen[0]} account` : "accounts"} on ${machine.name}.`
+    return `has no pin of its own ${input.provider ? `for ${chosen[0]} ` : ""}on ${machine.name}. It uses the active account, or as a T3 Code delegate its parent thread's pin.`
   })
 
 async function ownPins(accounts: Accounts, sessionID: string): Promise<string> {
@@ -120,7 +120,7 @@ async function ownPins(accounts: Accounts, sessionID: string): Promise<string> {
     const account = accounts.find((item) => item.id === pinned)
     return account ? [`"${account.label}" for ${id}`] : []
   })
-  return `This thread: ${pins.length ? `pinned to ${pins.join(", ")}` : "follows this machine's active accounts"}`
+  return `This thread: ${pins.length ? `uses ${pins.join(", ")}` : "follows this machine's active accounts"}`
 }
 
 // These hand out or manage tokens, which must never reach the model.
@@ -213,7 +213,7 @@ export function addTools(tools: ToolEditor, tally: Tally, accounts: Accounts) {
   tools.add({
     name: "tally_list_pins",
     description:
-      "List the threads pinned to an account on every machine, most recently active first: session ID and T3 thread ID, the account, its tightest limit, whether extra usage is on, backups, and what needs attention. Either ID works in tally_pin_threads, which changes a pin without unpinning first, and tally_unpin_threads. Subagents follow their thread and are not listed.",
+      "List the threads pinned to an account on every machine, most recently active first: session ID and T3 thread ID, the account, its tightest limit, whether extra usage is on, backups, and what needs attention. Either ID works in tally_pin_threads, which changes a pin without unpinning first, and tally_unpin_threads. Subagents and T3 Code delegates use their parent thread's pin and are not listed, except a delegate with a pin of its own.",
     input: {
       type: "object",
       properties: {
@@ -232,6 +232,7 @@ export function addTools(tools: ToolEditor, tally: Tally, accounts: Accounts) {
     name: "tally_pin_threads",
     description: [
       "Make threads and their subagents use one account, whichever is the default, starting with the next model request. Replaces their earlier pin for that provider, backups included.",
+      "T3 Code delegates on the same machine use it too, unless they have their own pin.",
       "Backups are tried in order when the account is used up. A thread leaves an account with extra usage on before it bills, for the default account when no backup has usage left.",
       PERMISSION,
     ].join(" "),
@@ -257,7 +258,7 @@ export function addTools(tools: ToolEditor, tally: Tally, accounts: Accounts) {
 
   tools.add({
     name: "tally_unpin_threads",
-    description: `Return pinned threads to their machine's default account. ${PERMISSION}`,
+    description: `Remove threads' own pins. They return to their machine's default account, or a T3 Code delegate to its parent thread's pin. ${PERMISSION}`,
     input: {
       type: "object",
       properties: {

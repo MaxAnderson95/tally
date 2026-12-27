@@ -32,7 +32,7 @@ The OpenCode server reads these from its environment:
 
 ## Terminal
 
-The prompt footer shows the account this thread uses, with the account-wide window closest to its limit and its reset: `Work · 42% left, resets in 2h 10m`. The sidebar lists the account this thread uses for every provider with at least two.
+The prompt footer shows the account this thread uses, with the account-wide window closest to its limit and its reset: `Work · 42% left, resets in 2h 10m`. The sidebar lists the account this thread uses for every provider with at least two. In a T3 Code delegate, both ignore a pin inherited from its parent thread.
 
 - `/account` pins this thread to an account. Choose **Follow default** to unpin it. From the home screen it starts a new thread, so the first message already uses the chosen account.
 - `/machine-account` changes the default account on this or a linked machine. Pinned threads keep their account.
@@ -43,7 +43,7 @@ The prompt footer shows the account this thread uses, with the account-wide wind
 - `tally_set_default_account`: changes a machine's default account.
 - `tally_list_pins`: every pinned thread on every machine, with its session and T3 Code thread IDs, account, tightest limit, whether extra usage is on, and backups. It flags accounts that were removed, need sign-in or have 10% or less left, and says when a machine can't be reached. Filters by account, provider or machine; archived threads on request.
 - `tally_pin_threads`: pins one or more threads to an account, with optional backups. This thread by default.
-- `tally_unpin_threads`: returns one or more threads to the default account.
+- `tally_unpin_threads`: removes the pins of one or more threads, which return to the default account, or to their parent thread's pin.
 - `tally_api`: any other call under `/api/v2`, such as failover rules or a refresh. It refuses to spend or acknowledge a banked reset unless the agent states that the user asked for that one. It always refuses pairing codes, links and clients, so no token reaches the model.
 
 Pinning a pinned thread replaces its pin. The pin tools take T3 Code thread IDs or OpenCode session IDs and find the machine themselves. One thread that fails does not stop the rest.
@@ -54,10 +54,12 @@ Pinning a pinned thread replaces its pin. The pin tools take T3 Code thread IDs 
 
 A pin lasts until it is changed. Subagents use their parent thread's account, and a fork starts with a copy of the pin.
 
+A thread that T3 Code delegated uses its parent thread's pin and backups too, and follows later changes. When the account runs out during the delegate's work, the parent's pin moves. A pin on the delegate itself wins for that provider. Forks, threads launched on their own and work delegated to another machine do not inherit. `tally_list_pins` shows a delegate only when it has its own pin.
+
 Two things move a pinned thread:
 
 - **Before the account runs out:** the Tally server moves the thread to its first backup with usage left, and the account it left becomes the last backup. The threshold is the one set for failover, 2% remaining unless changed. A thread on an account with extra usage on moves to the default account when no backup is ready. See [Pinned threads](../docs/SERVER.md#pinned-threads).
-- **When a request fails** because the account was removed, can't sign in or is out of usage: the plugin moves the thread to its next backup, or to the default account without one, retries the request and adds a notice to the transcript. It skips backups that Tally shows as used up or that can't sign in, and takes an API key only after every subscription. The refused account is not added to the list. A thread that moves to the default account keeps its unused backups, and is then pinned to that account. If the default is an API key, the thread only follows it and keeps no backups.
+- **When a request fails** because the account was removed, can't sign in or is out of usage: the plugin moves the thread to its next backup, or to the default account without one, retries the request and adds a notice to the transcript. A delegate whose own pin has no backup goes to its parent thread's pin instead. It skips backups that Tally shows as used up or that can't sign in, and takes an API key only after every subscription. The refused account is not added to the list. A thread that moves to the default account keeps its unused backups, and is then pinned to that account. If the default is an API key, the thread only follows it and keeps no backups.
 
 The thread does not go back by itself.
 
@@ -73,6 +75,8 @@ The thread does not go back by itself.
 OpenCode picks a credential per provider and gives plugins no way to choose one per session. The plugin finds the default account's token and identifiers in each outgoing request and replaces them with the pinned account's (`swap.ts`), over HTTP and the WebSocket that OpenAI uses. For every thread, pinned or not, it also sets the ChatGPT account header to match the token, because OpenCode keeps the old header after another OpenCode process on the machine switches the default. `canReplace` in `rpc.ts` lists the providers that can mix subscriptions and API keys.
 
 Pins are stored in the root session's metadata as `sessionAccount: { [integrationID]: credentialID }`, and their backups as `tallyBackupAccounts: { [integrationID]: credentialID[] }`. Other plugins read a session's account through the `session-account` RPC method `connection`; `overage-guard` and `opencode-claude-auth` do.
+
+OpenCode sees a T3 Code delegate as an unrelated session, so for a thread without its own pin the plugin looks up the parent in T3 Code's database under `~/.t3` before each request (`t3.ts`), which takes a few milliseconds. If the lookup fails, the thread uses the default account.
 
 Usage comes from Anthropic's and ChatGPT's response headers, and from ChatGPT's `codex.rate_limits` WebSocket event (`usage.ts`). The plugin reports it for the login whose token the request carried, at most every 10 seconds per login, or at once when a window at 5% left or less changes. A model request never waits for it.
 

@@ -176,7 +176,7 @@ describe("tools", () => {
     const text = await tools()("tally_usage")
     expect(text.match(/work@example.com/g)).toHaveLength(1)
     expect(text).toContain('on devbox as "Work", mac as "Work" (active)')
-    expect(text).toContain('This thread: pinned to "Personal" for anthropic')
+    expect(text).toContain('This thread: uses "Personal" for anthropic')
     expect(await tools(offline())("tally_usage")).toBe("Usage is not available. Tally is not running at http://127.0.0.1:1.")
   })
 
@@ -241,7 +241,9 @@ describe("tools", () => {
     const run = tools(tally)
     await run("tally_pin_threads", { account: "Key" })
     expect(calls.at(-1)).toMatchObject({ path: "/api/v2/machines/machine_mac/threads/ses_own/pins/anthropic", body: { loginId: "mac_key" } })
-    expect(await run("tally_unpin_threads")).toBe("- ses_own: follows the active accounts on mac.")
+    expect(await run("tally_unpin_threads")).toBe(
+      "- ses_own: has no pin of its own on mac. It uses the active account, or as a T3 Code delegate its parent thread's pin.",
+    )
     expect(calls.at(-1)).toEqual({ method: "DELETE", path: "/api/v2/machines/machine_mac/threads/ses_own/pins/anthropic" })
     const sent = calls.length
     expect(await run("tally_pin_threads", { account: "Work", backups: ["Nobody"] })).toContain('not changed. mac: No account matches "Nobody"')
