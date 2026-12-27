@@ -90,7 +90,7 @@ func (f *Fleet) movePinnedThreads(ctx context.Context) {
 			continue
 		}
 		f.pinning.Lock()
-		err := opencode.SetThreadPin(ctx, f.cfg.Service, next, &pin.LoginID)
+		err := opencode.SetThreadPin(ctx, f.cfg.Service, next, &pin)
 		f.pinning.Unlock()
 		if err != nil {
 			f.unmoved[pin.SessionID] = f.cfg.Now()
@@ -129,7 +129,8 @@ func nextPin(state api.State, pin api.ThreadPin, threshold float64) (next api.Th
 	}
 	l, found := target(state, usable, current, better, threshold+returnMargin, true)
 	if !found && usedUp(s, threshold) != "" {
-		l, found = target(state, usable, current, pin.BackupLoginIDs, threshold, false)
+		// An API key can be ahead of the current account, and serves as a last resort from there.
+		l, found = target(state, usable, current, slices.Concat(pin.BackupLoginIDs, pin.PreferredLoginIDs), threshold, false)
 		if !found && billsBeyondPlan(s) {
 			if _, ok := target(state, usable, current, []string{active.ID}, threshold, false); ok {
 				pin.LoginID, pin.PreferredLoginIDs, pin.BackupLoginIDs = "", order, nil

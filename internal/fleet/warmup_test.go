@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -43,21 +44,45 @@ func TestWarmupSchedule(t *testing.T) {
 	}
 }
 
+// twoAndAKey is a machine with subscriptions a and b, used this much, and an
+// API key.
+func twoAndAKey(active string, usedA, usedB float64) api.State {
+	sub := func(id string, used float64) api.Subscription {
+		return api.Subscription{ID: id, Kind: api.KindSubscription, Usage: &api.Usage{Windows: []api.Window{{Label: "5-hour", Scope: api.ScopeAccount, RemainingPercent: ptr(100 - used)}}}}
+	}
+	s := api.State{Machines: []api.Machine{{}}, Subscriptions: []api.Subscription{sub("a", usedA), sub("b", usedB), {ID: "key", Kind: api.KindAPIKey}}}
+	for _, id := range []string{"a", "b", "key"} {
+		s.Machines[0].Logins = append(s.Machines[0].Logins, api.Login{ID: id, SubscriptionID: id, Integration: "anthropic", Active: id == active})
+	}
+	return s
+}
+
+// A thread's pin keeps its order while the thread moves within it.
+func TestAPinIsFollowedInOrder(t *testing.T) {
+	pin := func(preferred []string, login string, backups ...string) api.ThreadPin {
+		return api.ThreadPin{Integration: "anthropic", PreferredLoginIDs: preferred, LoginID: login, BackupLoginIDs: backups}
+	}
+	for name, test := range map[string]struct {
+		usedA, usedB float64
+		pin, want    api.ThreadPin
+	}{
+		"key before a later subscription":    {100, 100, pin(nil, "a", "key", "b"), pin([]string{"a"}, "key", "b")},
+		"a later subscription ends the key":  {100, 0, pin([]string{"a"}, "key", "b"), pin([]string{"a", "key"}, "b")},
+		"key again when that is used up":     {100, 100, pin([]string{"a", "key"}, "b"), pin([]string{"a"}, "key", "b")},
+		"best account after its reset":       {0, 100, pin([]string{"a", "key"}, "b"), pin(nil, "a", "key", "b")},
+		"key a person pinned a thread to":    {0, 0, pin(nil, "key", "a"), pin(nil, "key", "a")},
+		"nothing better has allowance":       {97, 50, pin([]string{"a", "key"}, "b"), pin([]string{"a", "key"}, "b")},
+		"back from following the active one": {0, 100, pin([]string{"a", "b"}, ""), pin(nil, "a", "b")},
+	} {
+		got, _, _ := nextPin(twoAndAKey("key", test.usedA, test.usedB), test.pin, 2)
+		if !slices.Equal(got.PreferredLoginIDs, test.want.PreferredLoginIDs) || got.LoginID != test.want.LoginID || !slices.Equal(got.BackupLoginIDs, test.want.BackupLoginIDs) {
+			t.Errorf("%s: pin = %+v, want %+v", name, got, test.want)
+		}
+	}
+}
+
 func TestFailoverChoosesByListOrder(t *testing.T) {
-	sub := func(id string, kind api.Kind, used float64) api.Subscription {
-		s := api.Subscription{ID: id, Kind: kind}
-		if kind == api.KindSubscription {
-			s.Usage = &api.Usage{Windows: []api.Window{{Label: "5-hour", Scope: api.ScopeAccount, RemainingPercent: ptr(100 - used)}}}
-		}
-		return s
-	}
-	state := func(active string, usedA, usedB float64) api.State {
-		s := api.State{Machines: []api.Machine{{}}, Subscriptions: []api.Subscription{sub("a", api.KindSubscription, usedA), sub("b", api.KindSubscription, usedB), sub("key", api.KindAPIKey, 0)}}
-		for _, id := range []string{"a", "b", "key"} {
-			s.Machines[0].Logins = append(s.Machines[0].Logins, api.Login{ID: id, SubscriptionID: id, Integration: "anthropic", Active: id == active})
-		}
-		return s
-	}
+	state := twoAndAKey
 	rule := failover{FailoverSettings: api.FailoverSettings{ThresholdPercent: 2, LoginIDs: []string{"a", "b", "key"}}}
 	chose := func(id string) failover {
 		automatic := rule

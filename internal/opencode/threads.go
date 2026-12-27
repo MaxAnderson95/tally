@@ -160,8 +160,8 @@ WHERE provider = 'opencode' AND session IS NOT NULL ORDER BY json_extract(payloa
 // SetThreadPin pins a root session through the local service, so that a running
 // thread notices. A pin without a login leaves the thread on the active account,
 // until it returns to a preferred login if the pin has any. With from, it
-// changes nothing unless the thread's pin still has that login, or none.
-func SetThreadPin(ctx context.Context, servicePath string, pin api.ThreadPin, from *string) error {
+// changes nothing unless the thread still has that pin.
+func SetThreadPin(ctx context.Context, servicePath string, pin api.ThreadPin, from *api.ThreadPin) error {
 	send, err := connect(ctx, servicePath)
 	if err != nil {
 		return err
@@ -198,7 +198,11 @@ func SetThreadPin(ctx context.Context, servicePath string, pin api.ThreadPin, fr
 	pins, backups, preferred := entries(pinsKey), entries(backupsKey), entries(preferredKey)
 	if from != nil {
 		login, _ := pins[pin.Integration].(string)
-		if login != *from || login == "" && preferred[pin.Integration] == nil {
+		same := func(saved any, ids []string) bool {
+			list, _ := saved.([]any)
+			return slices.EqualFunc(list, ids, func(a any, b string) bool { return a == b })
+		}
+		if login != from.LoginID || !same(backups[pin.Integration], from.BackupLoginIDs) || !same(preferred[pin.Integration], from.PreferredLoginIDs) {
 			return nil
 		}
 	}

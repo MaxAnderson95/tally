@@ -225,6 +225,68 @@ describe("accounts", () => {
     })
   })
 
+  test("keeps the order when it falls back to a default that is in it", async () => {
+    const { accounts, sessions } = harness({ left: { cred_work: 0, cred_home: 0 } })
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyPreferredAccounts: { anthropic: ["cred_work"] },
+    }
+    await accounts.fallBack("root", "anthropic", home, "is out of usage")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_work" },
+      tallyBackupAccounts: { anthropic: ["cred_home"] },
+    })
+  })
+
+  test("returns to a preferred account that has usage again before it takes an API key", async () => {
+    const move = async (left?: Record<string, number>) => {
+      const { accounts, sessions, notices } = harness({ left })
+      sessions.get("root")!.metadata = {
+        sessionAccount: { anthropic: "cred_home" },
+        tallyBackupAccounts: { anthropic: ["cred_api"] },
+        tallyPreferredAccounts: { anthropic: ["cred_work"] },
+      }
+      await accounts.fallBack("root", "anthropic", home, "is out of usage")
+      return { notice: notices[0]?.description, ...sessions.get("root")?.metadata } as Record<string, unknown>
+    }
+    expect(await move({ cred_work: 100, cred_home: 0 })).toEqual({
+      sessionAccount: { anthropic: "cred_work" },
+      tallyBackupAccounts: { anthropic: ["cred_home", "cred_api"] },
+      notice: 'Anthropic account "Personal" is out of usage. This thread now uses "Work" again.',
+    })
+    // Without a reading well above the threshold, the account it left is still used up.
+    const onKey = { sessionAccount: { anthropic: "cred_api" }, tallyPreferredAccounts: { anthropic: ["cred_work", "cred_home"] } }
+    expect(await move({ cred_work: 12, cred_home: 0 })).toMatchObject(onKey)
+    expect(await move()).toMatchObject({ ...onKey, tallyPreferredAccounts: { anthropic: ["cred_work"] } })
+  })
+
+  test("uses an API key that is ahead of the account in the order", async () => {
+    const { accounts, sessions } = harness({ left: { cred_work: 0, cred_home: 0 } })
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyPreferredAccounts: { anthropic: ["cred_work", "cred_api"] },
+    }
+    await accounts.fallBack("root", "anthropic", home, "is out of usage")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_api" },
+      tallyBackupAccounts: { anthropic: ["cred_home"] },
+      tallyPreferredAccounts: { anthropic: ["cred_work"] },
+    })
+  })
+
+  test("respects a pin that a person replaced while it was choosing", async () => {
+    const { accounts, sessions, integration } = harness({ left: { cred_home: 0, cred_third: 50 } })
+    integration.connections.push(third as never)
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_third"] },
+    }
+    const moved = accounts.fallBack("root", "anthropic", home, "is out of usage")
+    await accounts.set("root", "anthropic", "cred_home")
+    expect(await moved).toBe(true)
+    expect(sessions.get("root")?.metadata?.sessionAccount).toBeUndefined()
+  })
+
   test("falls back when the default changes to a different kind of login", async () => {
     const { accounts, integration, notices } = harness({ id: "openai" })
     await accounts.set("root", "openai", "cred_home")
