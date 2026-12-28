@@ -82,6 +82,7 @@ struct SessionTests {
                 await stage.press(row)
                 let personal = stage.session.state?.machine(laptop)?.logins.first { $0.id == "cred_personal_laptop" }
                 #expect(navigator.path == [.account(try #require(personal).subscriptionId)])
+                #expect(!stage.spoken.contains("Pinned threads"))
                 navigator.back()
                 await stage.settle()
                 await stage.press("Use another account for Claude on Laptop")
@@ -94,18 +95,41 @@ struct SessionTests {
         }
     }
 
-    @Test func idleAccountsSayHowManyThreadsUseThem() async throws {
-        let work = ["loginId": "cred_work_laptop", "archived": false] as Demo.Object
+    @Test func idleAccountsCountOnlyActivePins() async throws {
         var demo = try Demo()
-        demo.threadPins[laptop]?.append(work)
+        demo.threadPins[laptop]?.append(Demo.pin("ses_work", "Build", "cred_work_laptop", "2026-12-25T23:00:00Z"))
+        demo.threadPins[laptop]?.append(Demo.pin("ses_old_work", "Research", "cred_work_laptop", "2026-12-24T23:00:00Z"))
+        demo.threadPins["machine_devbox"] = [Demo.pin("ses_work", "Deploy", "cred_work_devbox", "2026-12-25T23:25:00Z")]
         try await on(demo) { stage in
             await stage.showPopover()
-            await stage.wait("the pins") { stage.spoken.contains { $0.hasPrefix("Side project, 2 pinned threads, Claude") } }
+            await stage.wait("the pins") { stage.spoken.contains { $0.hasPrefix("Side project, 2 active pins, Claude") } }
             // Work is active on Devbox, so only Laptop's list mentions the thread there.
             #expect(stage.spoken.contains { $0.hasPrefix("Work, In use, Claude") })
             stage.popover.open(.chooser(.init(machine: laptop, integration: .anthropic)))
             await stage.settle()
-            #expect(stage.spoken.contains { $0.hasPrefix("Work, 1 pinned thread") })
+            #expect(stage.spoken.contains { $0.hasPrefix("Work, 1 active pin") })
+            let work = try #require(stage.session.state?.machine(laptop)?.logins.first { $0.id == "cred_work_laptop" })
+            stage.popover.open(.account(work.subscriptionId))
+            await stage.settle()
+            let rows = stage.spoken
+            #expect(rows.contains("Pinned threads"))
+            #expect(rows.contains("Active in the last 5 hours"))
+            let deploy = try #require(rows.firstIndex(of: "Deploy, Devbox, 5m ago"))
+            let build = try #require(rows.firstIndex(of: "Build, Laptop, 30m ago"))
+            #expect(deploy < build)
+            #expect(!rows.contains { $0.contains("Research") })
+            await stage.press("Inactive (1)")
+            #expect(stage.spoken.contains { $0.hasPrefix("Research, Laptop") })
+        }
+        demo.threadPins[laptop] = demo.threadPins[laptop]?.filter { $0["sessionId"] as? String == "ses_old" }
+        try await on(demo) { stage in
+            await stage.showPopover()
+            let row = try #require(stage.spoken.first { $0.hasPrefix("Side project, Not in use, Claude") })
+            await stage.press(row)
+            #expect(stage.spoken.contains("No activity in the last 5 hours"))
+            #expect(!stage.spoken.contains { $0.contains("ses_old") })
+            await stage.press("Inactive (1)")
+            #expect(stage.spoken.contains { $0.contains("ses_old") })
         }
         demo.threadPins = [:]
         try await on(demo) { stage in

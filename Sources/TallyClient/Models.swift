@@ -118,8 +118,11 @@ public struct Login: Decodable, Identifiable, Equatable, Sendable {
 
 /// A thread that uses one login whichever is active, on its machine.
 public struct ThreadPin: Decodable, Equatable, Sendable {
+    public let sessionId: String
+    public let title: String
     /// The login may no longer exist.
     public let loginId: Login.ID
+    public let activeAt: Date
     public let archived: Bool
 }
 

@@ -192,10 +192,21 @@ struct WordTests {
     }
 
     @Test func aTagSaysWhatUsesAnAccount() {
-        #expect(AccountUse(isActive: true, pinnedThreads: 2).text == "In use")
-        #expect(AccountUse(isActive: false, pinnedThreads: 2).text == "2 pinned threads")
-        #expect(AccountUse(isActive: false, pinnedThreads: 1).text == "1 pinned thread")
-        #expect(AccountUse(isActive: false, pinnedThreads: 0).text == "Not in use")
+        #expect(AccountUse(isActive: true, activePins: 2).text == "In use")
+        #expect(AccountUse(isActive: false, activePins: 2).text == "2 active pins")
+        #expect(AccountUse(isActive: false, activePins: 1).text == "1 active pin")
+        #expect(AccountUse(isActive: false, activePins: 0).text == "Not in use")
+    }
+
+    @Test func aPinGoesInactiveAtFiveHoursAndReturnsWithANewMessage() throws {
+        func reading(_ lastMessage: Date, now: Date) throws -> LoginPins {
+            let pin = ThreadPin(sessionId: "ses_1", title: "", loginId: "work", activeAt: lastMessage, archived: false)
+            return try #require(LoginPins.byLogin([pin], now: now)["work"])
+        }
+        #expect(try reading(start, now: at(300).addingTimeInterval(-0.001)).active.count == 1)
+        let boundary = try reading(start, now: at(300))
+        #expect(boundary.active.isEmpty && boundary.inactive.count == 1)
+        #expect(try reading(at(301), now: at(302)).active.count == 1)
     }
 
     @Test func aPlanIsNotRepeated() {

@@ -165,6 +165,10 @@ struct Shots {
             stage.popover.open(.account(stage.session.state!.id("Work", .anthropic)))
             await stage.showPopover(dark: dark)
         }
+        try await shoot("popover-details-pins") { stage, dark in
+            stage.popover.open(.account(stage.session.state!.id("Side project", .anthropic)))
+            await stage.showPopover(dark: dark)
+        }
         try await shoot("popover-key-confirmation") { stage, dark in
             stage.popover.open(.chooser(.init(machine: laptop, integration: .anthropic)))
             stage.popover.dialog = .useKey(laptop, "cred_api_laptop")

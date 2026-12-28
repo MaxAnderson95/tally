@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useLayoutEffect, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useRef, useLayoutEffect, type ReactNode } from "react";
 import {
   api,
   type Machine,
@@ -9,6 +9,7 @@ import {
 } from "./api";
 import { Age, Icon, Modal, logins, money, usable, useSession } from "./ui";
 import { accountSource, connection, integrations, subtitle } from "./connections";
+import { activeHours, groupPins } from "./threadPins";
 import {
   issue as issueOf,
   quota,
@@ -174,13 +175,10 @@ function Facts({ s, home = false }: Account & { home?: boolean }) {
     </span>
   );
 }
-/**
- * How many threads are pinned to each login, by machine and login. A pinned thread uses its account even where another
- * one is active. A machine that cannot answer counts none.
- */
+type MachinePins = Map<string, ReturnType<typeof groupPins>>;
 function usePinned() {
   const { state, lost, revision } = useSession();
-  const [pinned, set] = useState<Record<string, number>>({});
+  const [pinned, set] = useState<MachinePins>(() => new Map());
   const reachable = lost
     ? ""
     : state.machines
@@ -188,18 +186,19 @@ function usePinned() {
         .map((m) => m.id)
         .join();
   useEffect(() => {
-    if (!reachable) return;
+    if (!reachable) {
+      set(new Map());
+      return;
+    }
     let stopped = false;
     const load = async () => {
-      const counts: Record<string, number> = {};
-      await Promise.all(
-        reachable.split(",").map(async (id) => {
-          const { pins } = await api.threadPins(id).catch(() => ({ pins: [] }));
-          for (const pin of pins)
-            if (!pin.archived) counts[id + pin.loginId] = (counts[id + pin.loginId] ?? 0) + 1;
-        }),
+      const ids = reachable.split(",");
+      const results = await Promise.all(
+        ids.map((id) => api.threadPins(id).catch(() => ({ pins: [] }))),
       );
-      if (!stopped) set(counts);
+      if (stopped) return;
+      const now = Date.now();
+      set(new Map(results.map(({ pins }, i) => [ids[i], groupPins(pins, now)])));
     };
     void load();
     const timer = setInterval(() => void load(), 60000);
@@ -217,8 +216,8 @@ function Use({ active, pinned }: { active: boolean; pinned: number }) {
       In use
     </span>
   ) : pinned ? (
-    <span className="use-tag" data-use="pinned">
-      {pinned} pinned {pinned === 1 ? "thread" : "threads"}
+    <span className="use-tag" data-use="pinned" title={`Active in the last ${activeHours} hours`}>
+      {pinned} active {pinned === 1 ? "pin" : "pins"}
     </span>
   ) : (
     <span className="use-tag">Not in use</span>
@@ -419,7 +418,7 @@ function Chooser({
   open,
   done,
 }: Place & {
-  pinned: Record<string, number>;
+  pinned: MachinePins;
   close: () => void;
   open: (id: string) => void;
   done: () => void;
@@ -429,6 +428,7 @@ function Chooser({
   const candidates = others.filter((x) => x.s.kind !== "api_key");
   const keys = others.filter((x) => x.s.kind === "api_key");
   function item({ l, s }: (typeof others)[number]) {
+    const count = pinned.get(m.id)?.get(l.id)?.active.length ?? 0;
     return (
       <div className="candidate" key={l.id}>
         <div className="line">
@@ -437,9 +437,7 @@ function Chooser({
             <span>
               <span className="name-line">
                 <Name text={l.label} />
-                {(l.active || pinned[m.id + l.id] > 0) && (
-                  <Use active={l.active} pinned={pinned[m.id + l.id]} />
-                )}
+                {(l.active || count > 0) && <Use active={l.active} pinned={count} />}
               </span>
               <small>
                 {l === best?.l
@@ -490,7 +488,65 @@ function Chooser({
     </Modal>
   );
 }
-function Detail({ s, close, done }: Account & { close: () => void; done: () => void }) {
+function PinnedThreads({ s, pinned }: Account & { pinned: MachinePins }) {
+  const { state } = useSession();
+  const [expanded, expand] = useState(false);
+  const { active, inactive, count } = useMemo(() => {
+    const groups = logins(state.machines, s.id).flatMap(({ m, l }) => {
+      const group = pinned.get(m.id)?.get(l.id);
+      return group ? [{ m, group }] : [];
+    });
+    function threads(kind: "active" | "inactive") {
+      const rows = groups.flatMap(({ m, group }) =>
+        group[kind].map((pin) => ({ m, pin, at: Date.parse(pin.activeAt) })),
+      );
+      return groups.length > 1 ? rows.sort((a, b) => b.at - a.at) : rows;
+    }
+    return {
+      active: threads("active"),
+      inactive: expanded ? threads("inactive") : [],
+      count: groups.reduce((sum, { group }) => sum + group.inactive.length, 0),
+    };
+  }, [state.machines, s.id, pinned, expanded]);
+  if (!active.length && !count) return null;
+  function rows(threads: typeof active) {
+    return (
+      <ul className="thread-pins">
+        {threads.map(({ m, pin }) => (
+          <li key={`${m.id}:${pin.sessionId}:${pin.integration}`}>
+            {pin.title || pin.sessionId}
+            <small>
+              {m.name} · <Age at={pin.activeAt} />
+            </small>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  return (
+    <div className="block">
+      <h3>Pinned threads</h3>
+      <small>{active.length ? "Active" : "No activity"} in the last {activeHours} hours</small>
+      {active.length > 0 && rows(active)}
+      {count > 0 && (
+        <details onToggle={(event) => expand(event.currentTarget.open)}>
+          <summary>Inactive ({count})</summary>
+          {expanded && rows(inactive)}
+        </details>
+      )}
+    </div>
+  );
+}
+function Detail({
+  s,
+  pinned,
+  close,
+  done,
+}: Account & {
+  pinned: MachinePins;
+  close: () => void;
+  done: () => void;
+}) {
   const { state, now } = useSession();
   const entries = logins(state.machines, s.id);
   const source = accountSource(
@@ -538,6 +594,7 @@ function Detail({ s, close, done }: Account & { close: () => void; done: () => v
             </div>
           ))}
         </div>
+        <PinnedThreads s={s} pinned={pinned} />
         <Settings s={s} close={done} />
       </div>
     </Modal>
@@ -633,7 +690,7 @@ export function Accounts() {
                   <AccountRow
                     s={s}
                     pinned={logins(state.machines, s.id).reduce(
-                      (sum, { m, l }) => sum + (pinned[m.id + l.id] ?? 0),
+                      (sum, { m, l }) => sum + (pinned.get(m.id)?.get(l.id)?.active.length ?? 0),
                       0,
                     )}
                   />
@@ -647,7 +704,9 @@ export function Accounts() {
       {target && machine && (
         <Chooser m={machine} p={target.p} pinned={pinned} open={open} done={close} close={close} />
       )}
-      {selected && <Detail s={selected} close={() => open(undefined)} done={close} />}
+      {selected && (
+        <Detail s={selected} pinned={pinned} close={() => open(undefined)} done={close} />
+      )}
     </>
   );
 }
