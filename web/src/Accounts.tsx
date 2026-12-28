@@ -186,10 +186,7 @@ function usePinned() {
         .map((m) => m.id)
         .join();
   useEffect(() => {
-    if (!reachable) {
-      set(new Map());
-      return;
-    }
+    if (!reachable) return;
     let stopped = false;
     const load = async () => {
       const ids = reachable.split(",");

@@ -77,7 +77,7 @@ enum Issue: String {
     var inline: String { rawValue.prefix(1).lowercased() + rawValue.dropFirst() }
 }
 
-/// One machine's thread pins, grouped when the minute's reading arrives.
+/// One machine's thread pins, grouped on refresh. Keep the cutoff in sync with web/src/threadPins.ts.
 struct LoginPins: Equatable {
     static let hours = 5
     private(set) var active: [ThreadPin] = []
