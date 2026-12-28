@@ -80,9 +80,9 @@ struct Accounts: View {
                             if subscription.id != others.first?.id { Hairline() }
                             let logins = state.logins(of: subscription.id)
                             let source = subscription.source(logins.map(\.login))
-                            let pinned = logins.reduce(0) { $0 + session.pinnedThreads(to: $1.login, on: $1.machine) }
+                            let pinned = logins.reduce(0) { $0 + session.pinnedThreads(to: $1.login, on: $1.machine).active.count }
                             AccountRow(subscription: subscription, label: subscription.name, caption: subscription.caption(label: subscription.name, source: source),
-                                       use: .init(isActive: false, pinnedThreads: pinned), quota: Quota(subscription, now: session.now), issue: subscription.issue, minHeight: 46) {
+                                       use: .init(isActive: false, activePins: pinned), quota: Quota(subscription, now: session.now), issue: subscription.issue, minHeight: 46) {
                                 navigator.open(.account(subscription.id), from: .other(subscription.id))
                             }
                             .focused($focused, equals: .other(subscription.id)).accessibilityHint("Opens the account")
@@ -142,7 +142,7 @@ struct Chooser: View {
         // Two kinds of OpenCode login share one list, so they always say which they are.
         let status = isBest ? login.integration == .openCode ? "Best available / \(connection)" : "Best available"
             : subscription.isKey || login.integration == .openCode ? connection : subscription.plan ?? ""
-        let use = AccountUse(isActive: login.active, pinnedThreads: session.pinnedThreads(to: login, on: slot.machine))
+        let use = AccountUse(isActive: login.active, activePins: session.pinnedThreads(to: login, on: slot.machine).active.count)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Button { navigator.open(.account(subscription.id)) } label: {

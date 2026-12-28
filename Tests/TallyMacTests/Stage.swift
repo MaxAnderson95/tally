@@ -12,8 +12,18 @@ struct Demo {
     var json: Object
     /// The threads pinned on each machine. A machine that is missing here gives an answer that cannot be read.
     var threadPins: [Machine.ID: [Object]] = [
-        "machine_laptop": [false, false, true].map { ["loginId": "cred_side_laptop", "archived": $0] }, "machine_devbox": [],
+        "machine_laptop": [
+            pin("ses_1", "Review changes", "cred_side_laptop", "2026-12-25T22:30:00Z"),
+            pin("ses_2", "Run tests", "cred_side_laptop", "2026-12-25T23:20:00Z"),
+            pin("ses_3", "Archived", "cred_side_laptop", "2026-12-25T23:25:00Z", archived: true),
+            pin("ses_old", "", "cred_side_laptop", "2026-12-24T22:30:00Z"),
+        ],
+        "machine_devbox": [],
     ]
+
+    static func pin(_ session: String, _ title: String, _ login: String, _ activeAt: String, archived: Bool = false) -> Object {
+        ["sessionId": session, "title": title, "loginId": login, "activeAt": activeAt, "archived": archived]
+    }
 
     init() throws {
         let file = try #require(Bundle.module.url(forResource: "demo", withExtension: "json", subdirectory: "Fixtures"))

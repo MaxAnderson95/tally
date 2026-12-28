@@ -77,20 +77,40 @@ enum Issue: String {
     var inline: String { rawValue.prefix(1).lowercased() + rawValue.dropFirst() }
 }
 
+/// One machine's thread pins, grouped on refresh. Keep the cutoff in sync with web/src/threadPins.ts.
+struct LoginPins: Equatable {
+    static let hours = 5
+    private(set) var active: [ThreadPin] = []
+    private(set) var inactive: [ThreadPin] = []
+
+    static func byLogin(_ pins: [ThreadPin], now: Date) -> [Login.ID: Self] {
+        let cutoff = now.addingTimeInterval(-Double(hours) * 3600)
+        var result: [Login.ID: Self] = [:]
+        for pin in pins where !pin.archived && !pin.loginId.isEmpty {
+            if pin.activeAt > cutoff {
+                result[pin.loginId, default: Self()].active.append(pin)
+            } else {
+                result[pin.loginId, default: Self()].inactive.append(pin)
+            }
+        }
+        return result
+    }
+}
+
 /// Whether anything uses an account, in the words of its tag.
 enum AccountUse: Equatable {
     /// A machine's active account.
     case active
-    /// Active nowhere, with this many threads pinned to it.
+    /// This many active thread pins.
     case pinned(Int)
     case idle
 
-    init(isActive: Bool, pinnedThreads: Int) { self = isActive ? .active : pinnedThreads > 0 ? .pinned(pinnedThreads) : .idle }
+    init(isActive: Bool, activePins: Int) { self = isActive ? .active : activePins > 0 ? .pinned(activePins) : .idle }
 
     var text: String {
         switch self {
         case .active: "In use"
-        case .pinned(let count): "\(count.formatted()) pinned \(count == 1 ? "thread" : "threads")"
+        case .pinned(let count): "\(count.formatted()) active \(count == 1 ? "pin" : "pins")"
         case .idle: "Not in use"
         }
     }

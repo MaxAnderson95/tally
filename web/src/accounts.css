@@ -262,6 +262,20 @@ button.inspect {
 .targets .line {
   gap: 5px;
 }
+.thread-pins {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.thread-pins li {
+  padding-top: 10px;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.thread-pins small {
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
 .heading .icon {
   flex: none;
 }

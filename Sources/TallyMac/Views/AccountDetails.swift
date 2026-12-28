@@ -13,7 +13,9 @@ struct AccountDetails: View {
         VStack(alignment: .leading, spacing: 10) {
             if case .lost = session.tally.connection { Advice("Connection lost. Showing old readings while Tally reconnects.") }
             Panel { reading.padding(14) }
-            Panel { places }
+            let logins = state.logins(of: subscription.id)
+            Panel { places(logins) }
+            pinnedThreads(logins)
             if subscription.kind == .subscription, subscription.provider == .openAI {
                 Panel { BankedResets(state: state, subscription: subscription).padding(14) }
             }
@@ -46,8 +48,7 @@ struct AccountDetails: View {
         .textSelection(.enabled)
     }
 
-    private var places: some View {
-        let logins = state.logins(of: subscription.id)
+    private func places(_ logins: [(machine: Machine, login: Login)]) -> some View {
         let source = subscription.source(logins.map(\.login))
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(logins, id: \.login.id) { machine, login in
@@ -69,6 +70,30 @@ struct AccountDetails: View {
                     }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 7).frame(minHeight: 44)
+            }
+        }
+    }
+
+    @ViewBuilder private func pinnedThreads(_ logins: [(machine: Machine, login: Login)]) -> some View {
+        let groups = logins.map { (machine: $0.machine, pins: session.pinnedThreads(to: $0.login, on: $0.machine)) }
+        let inactive = groups.reduce(0) { $0 + $1.pins.inactive.count }
+        let hasActive = groups.contains(where: { !$0.pins.active.isEmpty })
+        if inactive > 0 || hasActive {
+            Panel {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Pinned threads").face(Theme.strong).accessibilityAddTraits(.isHeader)
+                        Note(hasActive ? "Active in the last \(LoginPins.hours) hours" : "No activity in the last \(LoginPins.hours) hours")
+                    }
+                    ThreadRows(groups: groups, section: \.active)
+                }
+                .padding(14)
+                if inactive > 0 {
+                    Hairline()
+                    Disclosure(title: "Inactive (\(inactive.formatted()))") {
+                        ThreadRows(groups: groups, section: \.inactive)
+                    }
+                }
             }
         }
     }
@@ -107,6 +132,28 @@ struct AccountDetails: View {
             }
         }
         .disabled(session.isLocked)
+    }
+}
+
+/// Combine machines only for the visible section, so a closed disclosure never builds the inactive list.
+private struct ThreadRows: View {
+    @Environment(Session.self) private var session
+    let groups: [(machine: Machine, pins: LoginPins)]
+    let section: KeyPath<LoginPins, [ThreadPin]>
+
+    var body: some View {
+        let rows = groups.flatMap { machine, pins in
+            pins[keyPath: section].map { (id: [machine.id, $0.loginId, $0.sessionId], machine: machine.name, pin: $0) }
+        }.sorted { $0.pin.activeAt > $1.pin.activeAt }
+        ForEach(rows, id: \.id) { row in
+            let title = row.pin.title.isEmpty ? row.pin.sessionId : row.pin.title
+            let activity = age(of: row.pin.activeAt, now: session.now)
+            VStack(alignment: .leading, spacing: 2) {
+                Note(title, Theme.ink, face: Theme.body)
+                Note("\(row.machine) · \(activity)").monospacedDigit().help(exact(row.pin.activeAt))
+            }
+            .textSelection(.enabled).accessibilityElement(children: .ignore).accessibilityLabel("\(title), \(row.machine), \(activity)")
+        }
     }
 }
 

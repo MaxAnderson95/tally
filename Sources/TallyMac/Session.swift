@@ -27,8 +27,8 @@ final class Session {
     var notice: Notice?
     /// Counts refreshes a person asked for, so that views read what the state does not carry again.
     private(set) var refreshes = 0
-    /// How many unarchived threads are pinned to each login. Login IDs are unique only within their machine.
-    private(set) var threadPins: [Machine.ID: [Login.ID: Int]] = [:]
+    /// Login IDs are unique only within their machine.
+    private var threadPins: [Machine.ID: [Login.ID: LoginPins]] = [:]
     /// The pointer is on the notice, so it stays.
     @ObservationIgnored var isNoticeHeld = false
     /// The windows that show notices now. Nobody can read one that is hidden, so its time stands still.
@@ -71,21 +71,21 @@ final class Session {
 
     func tick() { now = clock() }
 
-    func pinnedThreads(to login: Login, on machine: Machine) -> Int { threadPins[machine.id]?[login.id] ?? 0 }
+    func pinnedThreads(to login: Login, on machine: Machine) -> LoginPins { threadPins[machine.id]?[login.id] ?? LoginPins() }
 
-    /// Counts the pinned threads on these machines now and every minute until it is cancelled. A machine that does not
+    /// Reads the pinned threads on these machines now and every minute until it is cancelled. A machine that does not
     /// answer counts as having none.
     func followThreadPins(on machines: [Machine.ID]) async {
         while !Task.isCancelled {
-            threadPins = threadPins.filter { machines.contains($0.key) }
-            await withTaskGroup(of: (Machine.ID, [Login.ID: Int]).self) { [tally] group in
+            for id in threadPins.keys where !machines.contains(id) { threadPins[id] = nil }
+            await withTaskGroup(of: (Machine.ID, [Login.ID: LoginPins]).self) { [tally, now = clock()] group in
                 for machine in machines {
                     group.addTask {
-                        let pins = try? await tally.threadPins(on: machine).filter { !$0.archived }
-                        return (machine, Dictionary(grouping: pins ?? [], by: \.loginId).mapValues(\.count))
+                        let pins = try? await tally.threadPins(on: machine)
+                        return (machine, LoginPins.byLogin(pins ?? [], now: now))
                     }
                 }
-                for await (machine, counts) in group where !Task.isCancelled && threadPins[machine] != counts { threadPins[machine] = counts }
+                for await (machine, pins) in group where !Task.isCancelled && threadPins[machine] != pins { threadPins[machine] = pins }
             }
             try? await Task.sleep(for: .seconds(60))
         }

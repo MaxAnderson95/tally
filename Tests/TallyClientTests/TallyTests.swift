@@ -176,9 +176,10 @@ struct CommandTests {
         #expect(harness.server.requests[0].body == ["name": "Büro", "icon": "cloud"])
 
         harness.server.answer { _, exchange in
-            exchange.respond(200, #"{"pins":[{"sessionId":"ses_1","loginId":"cred_1","integration":"anthropic","title":"","archived":true}]}"#)
+            exchange.respond(200, #"{"pins":[{"sessionId":"ses_1","loginId":"cred_1","integration":"anthropic","title":"Build","activeAt":"1970-01-01T00:00:05Z","archived":true}]}"#)
         }
-        #expect(try await tally.threadPins(on: "machine_1") == [ThreadPin(loginId: "cred_1", archived: true)])
+        let pin = ThreadPin(sessionId: "ses_1", title: "Build", loginId: "cred_1", activeAt: Date(timeIntervalSince1970: 5), archived: true)
+        #expect(try await tally.threadPins(on: "machine_1") == [pin])
         #expect(harness.server.requests[1].path == "machines/machine_1/thread-pins")
     }
 
