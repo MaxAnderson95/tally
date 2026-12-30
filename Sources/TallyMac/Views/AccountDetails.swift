@@ -56,19 +56,21 @@ struct AccountDetails: View {
                 let connection = login.integration.connection(subscription.kind)
                 let facts = [source == connection ? nil : connection, login.label == subscription.name ? nil : login.label,
                              machine.isOffline ? "Offline" : login.needsSignIn && login.notice == nil ? "Signed out" : nil].compactMap(\.self)
-                HStack(spacing: 10) {
-                    Image(systemName: Theme.Symbol.machine(machine.icon)).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).frame(width: 20).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Name(machine.name, Theme.strong)
-                        if !facts.isEmpty { Note(facts.joined(separator: ", ")) }
-                        if let notice = login.notice { Note(notice, login.needsSignIn ? Theme.warning : Theme.risk) }
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 10) {
+                        Image(systemName: Theme.Symbol.machine(machine.icon)).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).frame(width: 20).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Name(machine.name, Theme.strong)
+                            if !facts.isEmpty { Note(facts.joined(separator: ", ")) }
+                        }
+                        Spacer(minLength: 8)
+                        if login.active {
+                            Label("In use", systemImage: Theme.Symbol.check).face(Theme.strong).accessibilityLabel("In use on \(machine.name)")
+                        } else {
+                            UseButton(login: login, machine: machine, title: "Use on \(machine.name)")
+                        }
                     }
-                    Spacer(minLength: 8)
-                    if login.active {
-                        Label("In use", systemImage: Theme.Symbol.check).face(Theme.strong).accessibilityLabel("In use on \(machine.name)")
-                    } else {
-                        UseButton(login: login, machine: machine, title: "Use on \(machine.name)")
-                    }
+                    if let notice = login.notice { Note(notice, login.needsSignIn ? Theme.warning : Theme.risk).padding(.leading, 30) }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 7).frame(minHeight: 44)
             }
