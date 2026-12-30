@@ -92,8 +92,9 @@ func (f *Fleet) movePinnedThreads(ctx context.Context) {
 		followed.PreferredLoginIDs = slices.DeleteFunc(f.currentLogins(pin.PreferredLoginIDs), isPinned)
 		followed.BackupLoginIDs = slices.DeleteFunc(f.currentLogins(pin.BackupLoginIDs), isPinned)
 		next, from, to := nextPin(state, followed, thresholds[pin.Integration])
+		isReplaced := followed.LoginID != pin.LoginID
 		doubted := false
-		for asked := ""; to != ""; {
+		for asked := ""; to != "" || isReplaced; {
 			uses := next.LoginID
 			if uses == "" {
 				active, _, _ := activeIn(state, state.Machines[0].Logins, pin.Integration)
@@ -110,12 +111,12 @@ func (f *Fleet) movePinnedThreads(ctx context.Context) {
 			}
 			next, from, to = nextPin(state, followed, thresholds[pin.Integration])
 		}
-		if doubted {
+		if doubted || to == "" && isReplaced && needsSignIn(state, followed.LoginID) {
 			f.unmoved[pin.SessionID] = f.cfg.Now() // by the next try, the refusal is confirmed or gone
 			continue
 		}
 		if to == "" {
-			if followed.LoginID == pin.LoginID && slices.Equal(followed.PreferredLoginIDs, pin.PreferredLoginIDs) && slices.Equal(followed.BackupLoginIDs, pin.BackupLoginIDs) {
+			if !isReplaced && slices.Equal(followed.PreferredLoginIDs, pin.PreferredLoginIDs) && slices.Equal(followed.BackupLoginIDs, pin.BackupLoginIDs) {
 				continue
 			}
 			from, to = "a login that a new sign-in replaced", "its new login"

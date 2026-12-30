@@ -184,8 +184,8 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state" | "renew
       next = candidate
       break
     }
-    // A signed-out default can't take over, so the pin stays as it is.
-    if (!next && active?.type === "credential" && isSignedOut(active.id)) return false
+    // A default that can't sign in can't take over, so the pin stays as it is.
+    if (!next && !isDefault && active?.type === "credential" && (isSignedOut(active.id) || !(await resolve(active)))) return false
     // An account that refuses while Tally shows it as usable leaves the order, because the server would send the thread
     // straight back to it. A removed one stays, because the server puts the account's next login in its place.
     const isRemoved = (id: string) => !accounts.some((item) => item.id === id)

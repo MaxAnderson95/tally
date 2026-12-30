@@ -178,6 +178,21 @@ describe("accounts", () => {
     expect(notices).toHaveLength(0)
   })
 
+  test("keeps the pin as it is when the default fails to sign in just now", async () => {
+    for (const backups of [["cred_work"], ["cred_third"]]) {
+      const { accounts, sessions, integration, notices } = harness({ ended: ["cred_work"], left: { cred_work: 50, cred_third: 0 } })
+      integration.connections = [work, third as never]
+      const metadata = {
+        sessionAccount: { anthropic: "cred_gone" },
+        tallyBackupAccounts: { anthropic: backups },
+      }
+      sessions.get("root")!.metadata = metadata
+      expect(await accounts.pinned("root", "anthropic")).toBeUndefined()
+      expect(sessions.get("root")?.metadata).toEqual(metadata)
+      expect(notices).toHaveLength(0)
+    }
+  })
+
   test("uses the first backup that can sign in, right away and with one notice", async () => {
     const { accounts, sessions, integration, notices } = harness({ broken: ["cred_home"] })
     integration.connections.push(third as never)

@@ -2,6 +2,7 @@ package fleet_test
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -253,6 +254,48 @@ func TestAnAccountKeepsItsPlaceWhenANewSignInReplacesItsLogin(t *testing.T) {
 	for want := map[string][]string{"pinned": {"> work-again", "spare"}, "backed": {"> main", "work-again", "spare"}}; !reflect.DeepEqual(pins(t, m), want); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("pins = %v, want %v", pins(t, m), want)
+		}
+	}
+}
+
+func TestAPinWaitsForAReplacedLoginThatWorks(t *testing.T) {
+	p := newProviders()
+	m := newMachine(t, "a", p)
+	p.set("main", "100")
+	p.set("work", "10")
+	m.oauth("main", "main", true)
+	m.oauth("work", "work", false)
+	m.eventually("read", func(s api.State) bool { return byName(s, "main").Usage != nil && byName(s, "work").Usage != nil })
+	m.db.Exec("DELETE FROM credential WHERE id = 'work'")
+	m.oauth("work-again", "work", false)
+	m.Refresh(t.Context())
+	m.eventually("replaced", func(s api.State) bool {
+		logins := s.Machines[0].Logins
+		return len(logins) == 2 && slices.ContainsFunc(logins, func(l api.Login) bool { return l.ID == "work-again" }) && len(s.Subscriptions) == 2
+	})
+
+	stays := func(id, when string) {
+		t.Helper()
+		m.db.Thread(id, "", "", `{"sessionAccount":{"anthropic":"work"}}`)
+		m.Refresh(t.Context())
+		time.Sleep(300 * time.Millisecond)
+		if got := pins(t, m)[id]; !reflect.DeepEqual(got, []string{"> work"}) {
+			t.Errorf("%s, pin = %v", when, got)
+		}
+	}
+	p.refuse("work", true)
+	m.pass(11 * time.Minute)
+	stays("first", "after one refusal")
+	m.pass(2 * time.Minute)
+	m.eventually("signed out", func(s api.State) bool { return signedOut(s, "work-again") != nil })
+	stays("later", "signed out")
+
+	p.refuse("work", false)
+	m.pass(16 * time.Minute)
+	deadline := time.Now().Add(10 * time.Second)
+	for want := []string{"> work-again"}; !reflect.DeepEqual(pins(t, m)["first"], want) || !reflect.DeepEqual(pins(t, m)["later"], want); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("pins = %v", pins(t, m))
 		}
 	}
 }
