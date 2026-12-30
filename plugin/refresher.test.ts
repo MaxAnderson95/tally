@@ -174,6 +174,7 @@ describe("Refresher", () => {
       "Claude token refresh failed (400): Refresh token not found or invalid",
       'xAI request failed (400): {"error":"invalid_grant"}',
       "Request failed: 401",
+      "This ChatGPT sign-in has expired or was revoked. Connect again.",
     ].map((message) => new Error("", { cause: new Error(message) }))
     for (const error of [...ended, new Error("", { cause: signedOut })]) expect(needsSignIn(error)).toBe(true)
     const passing = [

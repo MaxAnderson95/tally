@@ -49,7 +49,7 @@ function t3Code(threads: Record<string, T3Thread>, data = "userdata") {
 }
 
 /** `left` is what Tally shows as remaining for each account, with failover at 10%. Without it Tally doesn't answer. */
-function harness(options: { broken?: string[]; ended?: string[]; id?: string; left?: Record<string, number>; t3?: string } = {}) {
+function harness(options: { broken?: string[]; ended?: string[]; signedOut?: string[]; id?: string; left?: Record<string, number>; t3?: string } = {}) {
   const sessions = new Map<string, FakeSession>([
     ["root", { id: "root", metadata: { other: 1 } }],
     ["child", { id: "child", parentID: "root", metadata: { sessionAccount: { anthropic: "cred_stale" } } }],
@@ -80,7 +80,7 @@ function harness(options: { broken?: string[]; ended?: string[]; id?: string; le
       },
     },
   } as unknown as Context
-  const refused = new Set<string>()
+  const refused = new Set(options.signedOut)
   const tally = {
     renewalRefused: async (id: string) => void refused.add(id),
     state: async () => {
@@ -163,6 +163,19 @@ describe("accounts", () => {
       tallyBackupAccounts: { anthropic: ["cred_api"] },
       tallyPreferredAccounts: { anthropic: ["cred_home"] },
     })
+  })
+
+  test("keeps the pin as it is when only a signed-out default is left", async () => {
+    const { accounts, sessions, integration, notices } = harness({ signedOut: ["cred_work"], left: { cred_work: 50, cred_third: 0 } })
+    integration.connections = [work, third as never]
+    const metadata = {
+      sessionAccount: { anthropic: "cred_gone" },
+      tallyBackupAccounts: { anthropic: ["cred_third"] },
+    }
+    sessions.get("root")!.metadata = metadata
+    expect(await accounts.pinned("root", "anthropic")).toBeUndefined()
+    expect(sessions.get("root")?.metadata).toEqual(metadata)
+    expect(notices).toHaveLength(0)
   })
 
   test("uses the first backup that can sign in, right away and with one notice", async () => {

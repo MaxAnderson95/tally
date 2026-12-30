@@ -356,20 +356,21 @@ func (c *Collector) readUsage(ctx context.Context, requested bool) (attempted bo
 }
 
 // read asks for a subscription's usage with one of its logins on this machine,
-// and with the next one when the provider refuses that.
-func (c *Collector) read(ctx context.Context, id string, r reading, cred opencode.Credential, credentials []opencode.Credential) {
+// and with the next one when the provider refuses that. It reports whether the
+// provider refused the last one it asked with.
+func (c *Collector) read(ctx context.Context, id string, r reading, cred opencode.Credential, credentials []opencode.Credential) (refused bool) {
 	r.StartedAt = c.cfg.Now()
 	for {
 		result, err := c.cfg.Provider.Read(ctx, cred)
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 		now := c.cfg.Now()
 		if err != nil {
 			c.cfg.Log.Warn("usage read failed", "login", cred.Label, "integration", cred.Integration, "error", err)
 		}
 		var failure *provider.Error
-		if !errors.As(err, &failure) || !failure.Rejected {
+		if refused = errors.As(err, &failure) && failure.Rejected; !refused {
 			if err == nil {
 				c.mu.Lock()
 				c.accepted(cred)
@@ -399,6 +400,7 @@ func (c *Collector) read(ctx context.Context, id string, r reading, cred opencod
 		cred = *next
 	}
 	c.store(id, r)
+	return refused
 }
 
 var (

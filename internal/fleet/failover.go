@@ -160,13 +160,16 @@ func (f *Fleet) runFailover(ctx context.Context) {
 	for integration, rule := range enabled {
 		from, to, reason, problem := decide(state, integration, rule)
 		doubted := false
-		for to != "" && !f.logins.Works(ctx, to) {
-			// Once the refusal is confirmed, the next account in the list takes over.
+		for asked := ""; to != "" && to != asked; {
+			asked = to
+			works := f.logins.Works(ctx, to)
 			state = f.Snapshot()
-			if doubted = !needsSignIn(state, to); doubted {
+			// Once a refusal is confirmed, the next account in the list takes over.
+			if doubted = !works && !needsSignIn(state, to); doubted {
 				to = ""
 				break
 			}
+			// The answer can also show that the account is used up.
 			from, to, reason, problem = decide(state, integration, rule)
 		}
 		if to != "" {

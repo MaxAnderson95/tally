@@ -139,14 +139,18 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state" | "renew
       return undefined
     })
 
-  /** Tells whether Tally shows an account as used up or signed out. Undefined without a reading to rely on. */
+  /**
+   * Tells whether Tally shows an account as signed out, or as unusable because it is that or used up. The latter is
+   * undefined without a reading to rely on.
+   */
   const readUnusable = async (integrationID: string) => {
     const state = await tally.state().catch(() => undefined)
     const machine = state && thisMachine(state)
     const threshold = machine?.failover.find((rule) => rule.integration === integrationID)?.thresholdPercent ?? 0
-    return (id: string, margin = 0) => {
+    const isSignedOut = (id: string) => machine?.logins.some((item) => item.id === id && item.needsSignIn) ?? false
+    const isUnusable = (id: string, margin = 0) => {
       const login = machine?.logins.find((item) => item.id === id)
-      if (login?.needsSignIn) return true
+      if (isSignedOut(id)) return true
       const subscription = state && login && subscriptionOf(state, login)
       if (!subscription?.usage) return undefined
       if (usedUp(subscription, threshold + margin)) return true
@@ -154,6 +158,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state" | "renew
       const { error } = subscription.reading
       return error && error.code !== "credentials_expired" ? undefined : false
     }
+    return { isSignedOut, isUnusable }
   }
 
   const fallBack: Accounts["fallBack"] = async (sessionID, integrationID, pinned, reason) => {
@@ -163,7 +168,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state" | "renew
     const pinnedSession = await holder(sessionID, integrationID)
     const before = readPin(pinnedSession.metadata, integrationID)
     const order = [...new Set([...before.preferred, pinned.id, ...before.backups])]
-    const isUnusable = await readUnusable(integrationID)
+    const { isSignedOut, isUnusable } = await readUnusable(integrationID)
     const isKey = (item: CredentialConnection) => item.method === "key"
     const candidates = order
       .flatMap((id) => accounts.filter((item) => item.id === id && id !== pinned.id && canReplace(integrationID, item, active)))
@@ -179,6 +184,8 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state" | "renew
       next = candidate
       break
     }
+    // A signed-out default can't take over, so the pin stays as it is.
+    if (!next && active?.type === "credential" && isSignedOut(active.id)) return false
     // An account that refuses while Tally shows it as usable leaves the order, because the server would send the thread
     // straight back to it. A removed one stays, because the server puts the account's next login in its place.
     const isRemoved = (id: string) => !accounts.some((item) => item.id === id)

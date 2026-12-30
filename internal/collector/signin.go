@@ -116,13 +116,15 @@ func (c *Collector) Works(ctx context.Context, loginID string) bool {
 	id, _ := c.subscription(cred)
 	r, known := c.saved.Readings[id], c.evidence(cred)
 	c.mu.Unlock()
+	// A token refused just before its expiry says nothing about the login, but it can't take over either.
+	refused := cred.Secret == "" || now.Before(r.CooldownAt) && r.Error != nil && r.Error.Code == expired.Code
 	if cred.Kind == api.KindSubscription && cred.Usable(now) && !now.Before(r.CooldownAt) &&
 		now.Sub(known.AcceptedAt) >= confirmInterval && known.mayAsk(now) {
-		c.read(ctx, id, r, cred, []opencode.Credential{cred})
+		refused = c.read(ctx, id, r, cred, []opencode.Credential{cred})
 		c.publish(true)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	known = c.evidence(cred)
-	return !known.refused() && !known.signedOut()
+	return !refused && !known.refused() && !known.signedOut()
 }

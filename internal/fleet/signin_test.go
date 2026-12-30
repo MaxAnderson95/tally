@@ -131,6 +131,63 @@ func TestFailoverAsksBeforeItSwitches(t *testing.T) {
 	}
 }
 
+// askedFirst has a main account at its limit, and a next one whose last reading looks fine.
+func askedFirst(t *testing.T, next func(p *providers, m *machine)) (*machine, func() []string) {
+	t.Helper()
+	p := newProviders()
+	m := newMachine(t, "a", p)
+	for _, name := range []string{"main", "next", "spare"} {
+		p.set(name, "10")
+	}
+	m.oauth("main", "main", true)
+	m.oauth("spare", "spare", false)
+	m.db.Add("next", "anthropic", "next", false, map[string]any{"type": "oauth", "access": "next", "refresh": "r", "expires": time.Now().Add(6 * time.Minute).UnixMilli()})
+	m.db.Thread("backed", "", "", `{"sessionAccount":{"anthropic":"main"},"tallyBackupAccounts":{"anthropic":["next","spare"]}}`)
+	m.eventually("read", func(s api.State) bool {
+		return byName(s, "main").Usage != nil && byName(s, "next").Usage != nil && byName(s, "spare").Usage != nil
+	})
+	if err := m.SetFailover("anthropic", api.FailoverSettings{Enabled: true, ThresholdPercent: 2, LoginIDs: []string{"next", "spare"}}); err != nil {
+		t.Fatal(err)
+	}
+	p.set("main", "99")
+	next(p, m)
+	if err := m.Observe(t.Context(), api.Observation{LoginID: "main", Windows: []api.ObservedWindow{{ID: "session", UsedPercent: 99}}}); err != nil {
+		t.Fatal(err)
+	}
+	return m, func() []string { return pins(t, m)["backed"] }
+}
+
+func TestAnAccountThatTurnsOutUsedUpIsSkipped(t *testing.T) {
+	m, pin := askedFirst(t, func(p *providers, m *machine) {
+		p.set("next", "99")
+		m.ahead.Add(int64(70 * time.Second))
+	})
+	state := m.eventually("switched", func(s api.State) bool { return active(s, m.id) != "main" })
+	if got := active(state, m.id); got != "spare" {
+		t.Errorf("switched to %s, which is used up", got)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for want := []string{"main", "next", "> spare"}; !reflect.DeepEqual(pin(), want); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("pin = %v", pin())
+		}
+	}
+}
+
+func TestATokenRefusedBeforeItsRenewalDoesNotTakeOver(t *testing.T) {
+	m, pin := askedFirst(t, func(p *providers, m *machine) {
+		p.refuse("next", true)
+		m.ahead.Add(int64(2 * time.Minute)) // four minutes before its expiry
+	})
+	time.Sleep(300 * time.Millisecond)
+	if got := active(m.Snapshot(), m.id); got != "main" || !reflect.DeepEqual(pin(), []string{"> main", "next", "spare"}) {
+		t.Errorf("active %s, pin %v", got, pin())
+	}
+	if signedOut(m.Snapshot(), "next") != nil {
+		t.Error("a token that is due for renewal counts as signed out")
+	}
+}
+
 func TestAPinnedThreadLeavesADeadLogin(t *testing.T) {
 	p := newProviders()
 	m := newMachine(t, "a", p)

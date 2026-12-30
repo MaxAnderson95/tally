@@ -54,7 +54,7 @@ export function describe(err: unknown): string {
 
 // What providers answer when a refresh token has ended or was revoked. A failed connection, a rate limit and a
 // provider's own error must not match, because the login still works after those.
-const REFUSED = /invalid_grant|refresh token (expired|not found or invalid)|^request failed: 401$|SignedOut/im
+const REFUSED = /invalid_grant|refresh token (expired|not found or invalid)|connect again\.$|^request failed: 401$|SignedOut/im
 
 /** Whether a failed refresh means that the login needs a new sign-in. */
 export function needsSignIn(err: unknown): boolean {

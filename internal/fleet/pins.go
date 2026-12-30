@@ -92,20 +92,33 @@ func (f *Fleet) movePinnedThreads(ctx context.Context) {
 		followed.PreferredLoginIDs = slices.DeleteFunc(f.currentLogins(pin.PreferredLoginIDs), isPinned)
 		followed.BackupLoginIDs = slices.DeleteFunc(f.currentLogins(pin.BackupLoginIDs), isPinned)
 		next, from, to := nextPin(state, followed, thresholds[pin.Integration])
+		doubted := false
+		for asked := ""; to != ""; {
+			uses := next.LoginID
+			if uses == "" {
+				active, _, _ := activeIn(state, state.Machines[0].Logins, pin.Integration)
+				uses = active.ID
+			}
+			if uses == asked {
+				break
+			}
+			asked = uses
+			works := f.logins.Works(ctx, uses)
+			state = f.Snapshot()
+			if doubted = !works && !needsSignIn(state, uses); doubted {
+				break
+			}
+			next, from, to = nextPin(state, followed, thresholds[pin.Integration])
+		}
+		if doubted {
+			f.unmoved[pin.SessionID] = f.cfg.Now() // by the next try, the refusal is confirmed or gone
+			continue
+		}
 		if to == "" {
 			if followed.LoginID == pin.LoginID && slices.Equal(followed.PreferredLoginIDs, pin.PreferredLoginIDs) && slices.Equal(followed.BackupLoginIDs, pin.BackupLoginIDs) {
 				continue
 			}
 			from, to = "a login that a new sign-in replaced", "its new login"
-		}
-		uses := next.LoginID
-		if uses == "" {
-			active, _, _ := activeIn(state, state.Machines[0].Logins, pin.Integration)
-			uses = active.ID
-		}
-		if !f.logins.Works(ctx, uses) {
-			f.unmoved[pin.SessionID] = f.cfg.Now() // by the next try, the refusal is confirmed or gone
-			continue
 		}
 		f.pinning.Lock()
 		err := opencode.SetThreadPin(ctx, f.cfg.Service, next, &pin)
