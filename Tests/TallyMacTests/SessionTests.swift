@@ -163,6 +163,10 @@ struct SessionTests {
         #expect(AccountNotifications(defaults: defaults, system: system).isOn)
 
         var demo = try Demo()
+        // Sign-ins alert too, and have their own test.
+        demo.edit("machines") { machine in
+            machine["logins"] = (machine["logins"] as! [Demo.Object]).map { $0.merging(["notice": NSNull()]) { $1 } }
+        }
         func switched(_ minute: Int, returning: Bool = false) throws -> TallyState {
             demo.editRule("anthropic", on: laptop) { rule in
                 rule["last"] = [

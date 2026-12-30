@@ -169,6 +169,18 @@ struct Shots {
             stage.popover.open(.account(stage.session.state!.id("Side project", .anthropic)))
             await stage.showPopover(dark: dark)
         }
+        try await shoot("popover-chooser-signed-out") { stage, dark in
+            stage.popover.open(.chooser(.init(machine: devbox, integration: .anthropic)))
+            await stage.showPopover(dark: dark)
+        }
+        try await shoot("popover-chooser-active-signed-out") { stage, dark in
+            stage.popover.open(.chooser(.init(machine: devbox, integration: .openCodeGo)))
+            await stage.showPopover(dark: dark)
+        }
+        try await shoot("popover-details-signed-out") { stage, dark in
+            stage.popover.open(.account(stage.session.state!.id("Personal", .anthropic)))
+            await stage.showPopover(dark: dark)
+        }
         try await shoot("popover-key-confirmation") { stage, dark in
             stage.popover.open(.chooser(.init(machine: laptop, integration: .anthropic)))
             stage.popover.dialog = .useKey(laptop, "cred_api_laptop")
@@ -230,6 +242,11 @@ struct Shots {
         try await shoot("settings-machines-failover-all", failing) { stage, dark in
             stage.settings.pane = .machines
             stage.settings.openRules = [.init(machine: laptop, integration: .anthropic)]
+            await stage.showSettings(size: tall, dark: dark)
+        }
+        try await shoot("settings-machines-failover-signed-out") { stage, dark in
+            stage.settings.pane = .machines
+            stage.settings.openRules = [.init(machine: devbox, integration: .openCodeGo)]
             await stage.showSettings(size: tall, dark: dark)
         }
         try await shoot("settings-machines-failover-invalid-limit") { stage, dark in
