@@ -341,6 +341,9 @@ dialog,
 .targets small {
   justify-content: center;
 }
+.targets button + small {
+  margin-top: 6px;
+}
 .targets button {
   padding: 6px 10px;
 }
