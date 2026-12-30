@@ -180,11 +180,12 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state" | "renew
       break
     }
     // An account that refuses while Tally shows it as usable leaves the order, because the server would send the thread
-    // straight back to it.
-    const others = order.filter((id) => (id === pinned.id ? isUnusable(id) : accounts.some((item) => item.id === id)))
+    // straight back to it. A removed one stays, because the server puts the account's next login in its place.
+    const isRemoved = (id: string) => !accounts.some((item) => item.id === id)
+    const others = order.filter((id) => id !== pinned.id || isRemoved(id) || isUnusable(id))
     // Pinning the default keeps the others, which can work again after a reset or an outage. An API key is only followed:
     // it has no limit that would ever move the thread off it.
-    const keepsOrder = others.some((id) => id !== pinned.id) || before.preferred.length > 0
+    const keepsOrder = [...others, ...before.preferred].some((id) => id !== pinned.id && !isRemoved(id))
     const account = next ?? (keepsOrder && active?.type === "credential" && !isKey(active) ? active : undefined)
     let replaced = false
     // Subagents share the pin and can fail together; only the first one reports it.
@@ -197,7 +198,7 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state" | "renew
       const isKeyID = (id: string) => accounts.some((item) => item.id === id && isKey(item))
       // A subscription skipped while Tally shows it as usable goes behind, for the same reason as above.
       const preferred = rest.filter(
-        (id) => order.indexOf(id) < position && (before.preferred.includes(id) || isUnusable(id) || isKeyID(id)),
+        (id) => order.indexOf(id) < position && (before.preferred.includes(id) || isRemoved(id) || isUnusable(id) || isKeyID(id)),
       )
       // First in the order, a key would look like the user's choice, and the server would never leave it.
       if (next && isKey(next) && !preferred.length) return { account: next.id, backups: [], preferred: rest }

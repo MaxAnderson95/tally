@@ -66,7 +66,8 @@ func pinnable(state api.State, l, active api.Login) bool {
 // works again. When none can take over, it stays on a used-up account, where the
 // provider refuses it, but leaves one that is signed out or would bill beyond its
 // plan to follow the active account until its pin works again. The plugin's guard
-// is what stops a thread that has nowhere to go.
+// is what stops a thread that has nowhere to go. An account that got a new login
+// keeps its place in every pin.
 func (f *Fleet) movePinnedThreads(ctx context.Context) {
 	if !f.logins.Ready() {
 		return
@@ -85,9 +86,17 @@ func (f *Fleet) movePinnedThreads(ctx context.Context) {
 		if pin.Archived || f.cfg.Now().Sub(f.unmoved[pin.SessionID]) < failoverPause {
 			continue
 		}
-		next, from, to := nextPin(state, pin, thresholds[pin.Integration])
+		followed := pin
+		followed.LoginID = f.logins.Current(pin.LoginID)
+		isPinned := func(id string) bool { return id == followed.LoginID }
+		followed.PreferredLoginIDs = slices.DeleteFunc(f.currentLogins(pin.PreferredLoginIDs), isPinned)
+		followed.BackupLoginIDs = slices.DeleteFunc(f.currentLogins(pin.BackupLoginIDs), isPinned)
+		next, from, to := nextPin(state, followed, thresholds[pin.Integration])
 		if to == "" {
-			continue
+			if followed.LoginID == pin.LoginID && slices.Equal(followed.PreferredLoginIDs, pin.PreferredLoginIDs) && slices.Equal(followed.BackupLoginIDs, pin.BackupLoginIDs) {
+				continue
+			}
+			from, to = "a login that a new sign-in replaced", "its new login"
 		}
 		uses := next.LoginID
 		if uses == "" {

@@ -40,7 +40,7 @@ func signInNotice(l api.Login, endsAt time.Time, machine string, now time.Time) 
 		} else if now.Before(endsAt) {
 			when = "by " + day(endsAt)
 		}
-		notice = fmt.Sprintf("%s will be signed out on %s %s. Run /claude-login in OpenCode there after that.", account, machine, when)
+		notice = fmt.Sprintf("%s will be signed out on %s %s. Run /claude-login in OpenCode there to renew it.", account, machine, when)
 	}
 	return &notice
 }

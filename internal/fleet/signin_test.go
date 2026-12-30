@@ -162,6 +162,44 @@ func TestAPinnedThreadLeavesADeadLogin(t *testing.T) {
 	settled(map[string][]string{"backed": {"> pinned", "backup"}, "alone": {"> pinned"}})
 }
 
+func TestAnAccountKeepsItsPlaceWhenANewSignInReplacesItsLogin(t *testing.T) {
+	p := newProviders()
+	m := newMachine(t, "a", p)
+	for _, name := range []string{"main", "work", "spare"} {
+		p.set(name, "10")
+		m.oauth(name, name, name == "main")
+	}
+	m.db.Thread("pinned", "", "", `{"sessionAccount":{"anthropic":"work"},"tallyBackupAccounts":{"anthropic":["spare"]}}`)
+	m.db.Thread("backed", "", "", `{"sessionAccount":{"anthropic":"main"},"tallyBackupAccounts":{"anthropic":["work","spare"]}}`)
+	m.eventually("read", func(s api.State) bool {
+		return byName(s, "main").Usage != nil && byName(s, "work").Usage != nil && byName(s, "spare").Usage != nil
+	})
+	if err := m.SetFailover("anthropic", api.FailoverSettings{ThresholdPercent: 2, LoginIDs: []string{"work", "spare"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// OpenCode is without the account for a while, and Tally restarts meanwhile.
+	m.db.Exec("DELETE FROM credential WHERE id = 'work'")
+	m.Refresh(t.Context())
+	m.stop()
+	m.start(p)
+	m.eventually("gone", func(s api.State) bool {
+		return m.Ready() && reflect.DeepEqual(s.Machines[0].Failover[0].LoginIDs, []string{"spare"})
+	})
+	m.oauth("work-again", "work", false)
+	m.Refresh(t.Context())
+
+	m.eventually("back in the list", func(s api.State) bool {
+		return reflect.DeepEqual(s.Machines[0].Failover[0].LoginIDs, []string{"work-again", "spare"})
+	})
+	deadline := time.Now().Add(10 * time.Second)
+	for want := map[string][]string{"pinned": {"> work-again", "spare"}, "backed": {"> main", "work-again", "spare"}}; !reflect.DeepEqual(pins(t, m), want); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("pins = %v, want %v", pins(t, m), want)
+		}
+	}
+}
+
 func TestAClaudeSignInWarnsBeforeItEnds(t *testing.T) {
 	p := newProviders()
 	p.set("main", "10")

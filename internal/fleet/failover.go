@@ -96,6 +96,33 @@ func (f *Fleet) SetFailover(integration string, settings api.FailoverSettings) e
 	return nil
 }
 
+// currentLogins replaces the IDs of logins that a new sign-in has replaced.
+func (f *Fleet) currentLogins(ids []string) []string {
+	var current []string
+	for _, id := range ids {
+		if id = f.logins.Current(id); !slices.Contains(current, id) {
+			current = append(current, id)
+		}
+	}
+	return current
+}
+
+// followLogins keeps accounts in the failover lists when they get a new login.
+func (f *Fleet) followLogins() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	changed := false
+	for _, rule := range f.failover {
+		ids, chosen := f.currentLogins(rule.LoginIDs), f.logins.Current(rule.Chosen)
+		if !slices.Equal(ids, rule.LoginIDs) || chosen != rule.Chosen {
+			rule.LoginIDs, rule.Chosen, changed = ids, chosen, true
+		}
+	}
+	if changed {
+		_ = f.save("failover", f.failover)
+	}
+}
+
 // forgetChosen notices that a person has switched since Tally did.
 func (f *Fleet) forgetChosen() {
 	machine := f.logins.Snapshot().Machines[0]
@@ -116,6 +143,7 @@ func (f *Fleet) forgetChosen() {
 }
 
 func (f *Fleet) runFailover(ctx context.Context) {
+	f.followLogins()
 	f.forgetChosen()
 	f.mu.Lock()
 	enabled := map[string]failover{}

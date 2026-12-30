@@ -66,6 +66,8 @@ type Collector struct {
 
 // savedState is what survives a restart. It holds no credentials.
 type savedState struct {
+	// Identities also keeps the ones of removed logins, so that Current can tell
+	// which login replaced them.
 	Identities map[string]identity `json:"identities"` // by OpenCode credential ID
 	Logins     map[string]evidence `json:"logins"`     // by OpenCode credential ID
 	Readings   map[string]reading  `json:"readings"`   // by subscription ID
@@ -241,7 +243,6 @@ func (c *Collector) readLogins(ctx context.Context) {
 	removed := func(id string) bool {
 		return !slices.ContainsFunc(credentials, func(cred opencode.Credential) bool { return cred.ID == id })
 	}
-	maps.DeleteFunc(c.saved.Identities, func(id string, _ identity) bool { return removed(id) })
 	maps.DeleteFunc(c.saved.Logins, func(id string, _ evidence) bool { return removed(id) })
 	current := map[string]bool{}
 	for _, cred := range credentials {
@@ -513,6 +514,25 @@ func (c *Collector) subscription(cred opencode.Credential) (id string, identifie
 		return "sub_" + key, true
 	}
 	return "sub_local_" + digest(c.cfg.Machine.ID + cred.ID)[:24], false
+}
+
+// Current returns the login that a login ID stands for now. A new sign-in can
+// give an account a new ID and remove the old one, so an ID that OpenCode no
+// longer holds stands for the newest login to the same account. Without one, the
+// ID stays as it is.
+func (c *Collector) Current(loginID string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key, current := c.saved.Identities[loginID].Key, loginID
+	for _, cred := range c.credentials {
+		switch {
+		case cred.ID == loginID:
+			return loginID
+		case key != "" && c.saved.Identities[cred.ID].Key == key:
+			current = cred.ID
+		}
+	}
+	return current
 }
 
 func (c *Collector) build(now time.Time) api.State {

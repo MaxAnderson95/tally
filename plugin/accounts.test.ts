@@ -131,7 +131,7 @@ describe("accounts", () => {
   })
 
   test("falls back with one notice on the root when the account is removed", async () => {
-    const { accounts, integration, notices } = harness()
+    const { accounts, sessions, integration, notices } = harness()
     await accounts.set("root", "anthropic", "cred_home")
     integration.connections = [work, api]
     const results = await Promise.all([accounts.pinned("child", "anthropic"), accounts.pinned("root", "anthropic")])
@@ -139,6 +139,8 @@ describe("accounts", () => {
     expect(notices.map((item) => [item.sessionID, item.description])).toEqual([
       ["root", 'The Anthropic account this thread was using was removed. This thread now uses the default account, "Work".'],
     ])
+    // The server returns the thread if the account comes back with a new login.
+    expect(sessions.get("root")?.metadata).toEqual({ other: 1, tallyPreferredAccounts: { anthropic: ["cred_home"] } })
   })
 
   test("falls back when the account can't sign in", async () => {
@@ -313,9 +315,11 @@ describe("accounts", () => {
       tallyBackupAccounts: { anthropic: ["cred_api", "cred_home"] },
     }
     expect((await accounts.pinned("root", "anthropic"))?.connection.label).toBe("API")
+    // The removed account keeps its place for its next login.
     expect(sessions.get("root")?.metadata).toEqual({
       sessionAccount: { anthropic: "cred_api" },
-      tallyPreferredAccounts: { anthropic: ["cred_home"] },
+      tallyPreferredAccounts: { anthropic: ["cred_gone"] },
+      tallyBackupAccounts: { anthropic: ["cred_home"] },
     })
   })
 
@@ -355,13 +359,18 @@ describe("accounts", () => {
       other: 1,
       sessionAccount: { anthropic: "cred_third", openai: "gpt" },
       tallyBackupAccounts: { anthropic: ["cred_api"] },
+      tallyPreferredAccounts: { anthropic: ["cred_gone"] },
     })
     expect(notices.map((item) => item.description)).toEqual([
       'Anthropic account "Personal" is out of usage. This thread now uses its backup, "Third".',
     ])
     await accounts.fallBack("root", "anthropic", third, "is out of usage")
     await accounts.fallBack("root", "anthropic", api, "is out of credit")
-    expect(sessions.get("root")?.metadata).toEqual({ other: 1, sessionAccount: { openai: "gpt" } })
+    expect(sessions.get("root")?.metadata).toEqual({
+      other: 1,
+      sessionAccount: { openai: "gpt" },
+      tallyPreferredAccounts: { anthropic: ["cred_gone"] },
+    })
     expect(notices.at(-1)?.description).toEndWith('This thread now uses the default account, "Work".')
   })
 

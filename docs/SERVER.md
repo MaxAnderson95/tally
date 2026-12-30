@@ -73,6 +73,8 @@ Each machine judges its own logins, so an account can be signed out on one machi
 
 Every client then names the machine and what to do there. For Claude that is `/claude-login` in OpenCode. The message goes away by itself within seconds of a new sign-in. Until then Tally tries the refused token again every 15 minutes, in case the provider was wrong.
 
+A new sign-in can give an account a new ID in OpenCode. The account then keeps its place in the failover list and in every pin, because Tally recognizes the provider account behind the new login. A replaced OpenCode Go or API key counts as a new account.
+
 Anthropic ends a Claude sign-in about 30 days after it was made, however often it is used. When the login in OpenCode records that date, as `refreshExpires` in its metadata, Tally warns from 6 days before it. Anthropic can end the sign-in up to 3 days early. The Mac app can also notify you, once before a sign-in ends and once when it has.
 
 ## Failover
