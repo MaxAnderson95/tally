@@ -3,8 +3,9 @@ import Observation
 import TallyClient
 import UserNotifications
 
+/// Tells the person about automatic switches and about sign-ins that have ended or soon will.
 @MainActor @Observable
-final class FailoverNotifications {
+final class AccountNotifications {
     struct System {
         var request: @MainActor () async throws -> Bool = {
             try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
@@ -21,6 +22,7 @@ final class FailoverNotifications {
     }
 
     private static let key = "failoverNotifications"
+    private static let signInsKey = "signInNotifications"
     private let defaults: UserDefaults
     private let system: System
     private(set) var isOn: Bool
@@ -74,13 +76,37 @@ final class FailoverNotifications {
                 guard previous != nil, isOn, let last = rule.last else { continue }
                 let from = machine.logins.first { $0.id == last.fromLoginId }?.label ?? "another account"
                 let to = machine.logins.first { $0.id == last.toLoginId }?.label ?? "a different account"
-                do {
-                    try await system.post("\(rule.integration.name) failover on \(machine.name)", "Switched from \(from) to \(to). \(last.reason)")
-                    problem = nil
-                } catch {
-                    problem = "Couldn’t send a notification. \(error.localizedDescription)"
-                }
+                await post("\(rule.integration.name) failover on \(machine.name)", "Switched from \(from) to \(to). \(last.reason)")
             }
+        }
+        await receiveSignIns(state)
+    }
+
+    /// Notifies once when a login's sign-in is about to end and once when it has, also across restarts.
+    private func receiveSignIns(_ state: TallyState) async {
+        let told = Set(defaults.stringArray(forKey: Self.signInsKey) ?? [])
+        var current: [String: (title: String, body: String)] = [:]
+        for machine in state.machines {
+            for login in machine.logins {
+                guard let notice = login.notice else { continue }
+                current["\(machine.id)/\(login.id)/\(login.needsSignIn ? "ended" : "ending")"] = ("\(login.integration.name) sign-in on \(machine.name)", notice)
+            }
+        }
+        guard told != Set(current.keys) else { return }
+        // Saved first, because another state can arrive while a notification is on its way.
+        defaults.set(current.keys.sorted(), forKey: Self.signInsKey)
+        guard isOn else { return }
+        for key in current.keys.sorted() where !told.contains(key) {
+            if let text = current[key] { await post(text.title, text.body) }
+        }
+    }
+
+    private func post(_ title: String, _ body: String) async {
+        do {
+            try await system.post(title, body)
+            problem = nil
+        } catch {
+            problem = "Couldn’t send a notification. \(error.localizedDescription)"
         }
     }
 }

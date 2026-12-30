@@ -5,6 +5,7 @@ import {
   DUE_WITHIN_MS,
   REFRESH_MIN_MS,
   Refresher,
+  needsSignIn,
   type Connection,
   type Credential,
 } from "./refresher.ts"
@@ -20,7 +21,8 @@ function harness(values: Record<string, Resolver>) {
   let now = 10 * 60_000
   const log: string[] = []
   const resolved: string[] = []
-  const refresher = new Refresher({ now: () => now, log: (line) => log.push(line) })
+  const refused: string[] = []
+  const refresher = new Refresher({ now: () => now, log: (line) => log.push(line), refused: (id) => refused.push(id) })
   const api = {
     list: async () => [
       { id: "anthropic", connections: [work, personal, env] },
@@ -32,7 +34,7 @@ function harness(values: Record<string, Resolver>) {
       return values[connection.id]?.({ now, spend: (ms) => (now += ms) })
     },
   }
-  return { tick: () => refresher.tick(api), log, resolved, advance: (ms: number) => (now += ms), now: () => now }
+  return { tick: () => refresher.tick(api), log, resolved, refused, advance: (ms: number) => (now += ms), now: () => now }
 }
 
 describe("Refresher", () => {
@@ -162,5 +164,30 @@ describe("Refresher", () => {
     })
     await h.tick()
     expect(h.log[0]).toBe("failed anthropic/Personal attempt=1 retry_in=15m: Request failed: 401")
+    expect(h.refused).toEqual(["cred_personal"])
+  })
+
+  test("only a provider's refusal means that a login needs a sign-in", () => {
+    const signedOut = Object.assign(new Error(), { name: "OpencodeConsole.SignedOut" })
+    const ended = [
+      "Claude token refresh failed (400): Refresh token expired",
+      "Claude token refresh failed (400): Refresh token not found or invalid",
+      'xAI request failed (400): {"error":"invalid_grant"}',
+      "Request failed: 401",
+    ].map((message) => new Error("", { cause: new Error(message) }))
+    for (const error of [...ended, new Error("", { cause: signedOut })]) expect(needsSignIn(error)).toBe(true)
+    const passing = [
+      "getaddrinfo ENOTFOUND platform.claude.com",
+      "Unable to connect. Is the computer able to access the url?",
+      "The operation timed out.",
+      "Claude token refresh failed (429): Rate limited",
+      "Claude token refresh failed (400): Invalid request format",
+      "xAI request failed (503)",
+      "Request failed: 500",
+      "Request failed: 403",
+      "Timed out waiting for another Claude token refresh",
+    ]
+    for (const message of passing) expect(needsSignIn(new Error("", { cause: new Error(message) }))).toBe(false)
+    expect(needsSignIn("invalid_grant")).toBe(false)
   })
 })

@@ -8,6 +8,7 @@ const login = (id: string, integration: Login["integration"] = "opencode"): Logi
   label: "Primary",
   active: id === "console",
   needsSignIn: false,
+  notice: null,
   subscriptionId: id,
 });
 test("plan subtitles keep provider names once", () => {

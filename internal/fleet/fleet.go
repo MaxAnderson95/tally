@@ -61,7 +61,7 @@ type Fleet struct {
 	switching sync.Mutex // held while the active login changes
 	pinning   sync.Mutex // held while a thread's pin changes
 
-	// unmoved is when OpenCode last refused to move a session. Only step uses it.
+	// unmoved is when a session last could not be moved. Only step uses it.
 	unmoved map[string]time.Time
 
 	mu       sync.Mutex // guards everything below
@@ -233,6 +233,10 @@ func (f *Fleet) Refresh(ctx context.Context) {
 // local is this machine as it reports itself, with its own subscription IDs.
 func (f *Fleet) local() api.State {
 	state := f.logins.Snapshot()
+	ends := map[string]time.Time{}
+	for _, l := range f.logins.Logins() {
+		ends[l.ID] = l.SignInEndsAt
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	m := &state.Machines[0]
@@ -241,6 +245,9 @@ func (f *Fleet) local() api.State {
 	m.Failover = f.failoverState(m.Logins)
 	complete(m)
 	f.dress(m)
+	for i, l := range m.Logins {
+		m.Logins[i].Notice = signInNotice(l, ends[l.ID], m.Name, now)
+	}
 	for i := range state.Subscriptions {
 		s := &state.Subscriptions[i]
 		if w := f.warmups[s.ID]; w != nil {
@@ -341,6 +348,8 @@ func (f *Fleet) login(subscriptionID string) (collector.Login, error) {
 	switch {
 	case best == nil:
 		return collector.Login{}, &api.Fault{Code: "not_found", Message: "This machine is not signed in to that subscription."}
+	case best.SignedOut:
+		return *best, &api.Fault{Code: "credentials_rejected", Message: "This account is signed out on this machine. Sign in to it again in OpenCode."}
 	case !best.Usable(now):
 		return *best, &api.Fault{Code: "credentials_expired", Message: "This account's token has expired on this machine. OpenCode refreshes it when the account is next used."}
 	}
@@ -365,8 +374,14 @@ func (f *Fleet) Switch(ctx context.Context, loginID string) error {
 	return err
 }
 
-func (f *Fleet) Observe(o api.Observation) error {
-	if !f.logins.Observe(o.LoginID, o.Windows) {
+func (f *Fleet) Observe(ctx context.Context, o api.Observation) error {
+	known := false
+	if o.RenewalRefused {
+		known = f.logins.RenewalRefused(ctx, o.LoginID)
+	} else {
+		known = f.logins.Observe(o.LoginID, o.Windows)
+	}
+	if !known {
 		return &api.Fault{Code: "not_found", Message: "This machine has no such login."}
 	}
 	return nil

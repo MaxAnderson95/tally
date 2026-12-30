@@ -156,11 +156,11 @@ struct SessionTests {
         let suite = "tally-mac-tests-\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         var sent: [String] = []
-        let system = FailoverNotifications.System(request: { true }, denied: { false }, post: { sent.append("\($0): \($1)") })
-        let alerts = FailoverNotifications(defaults: defaults, system: system)
+        let system = AccountNotifications.System(request: { true }, denied: { false }, post: { sent.append("\($0): \($1)") })
+        let alerts = AccountNotifications(defaults: defaults, system: system)
         #expect(!alerts.isOn)
         await alerts.set(true)
-        #expect(FailoverNotifications(defaults: defaults, system: system).isOn)
+        #expect(AccountNotifications(defaults: defaults, system: system).isOn)
 
         var demo = try Demo()
         func switched(_ minute: Int, returning: Bool = false) throws -> TallyState {
@@ -202,10 +202,42 @@ struct SessionTests {
         #expect(sent.count == 2)
     }
 
+    @Test func eachSignInAlertsOnceWhenItIsAboutToEndAndOnceWhenItHas() async throws {
+        let suite = "tally-mac-tests-\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var sent: [String] = []
+        let system = AccountNotifications.System(request: { true }, denied: { false }, post: { sent.append("\($0): \($1)") })
+        func state(_ notice: String?, ended: Bool = false) throws -> TallyState {
+            var demo = try Demo()
+            demo.edit("machines") { machine in
+                machine["logins"] = (machine["logins"] as! [Demo.Object]).map { login in
+                    let isMeant = login["id"] as? String == "cred_work_laptop"
+                    return login.merging(["needsSignIn": isMeant && ended, "notice": isMeant ? notice as Any? ?? NSNull() : NSNull()]) { $1 }
+                }
+            }
+            return try demo.state()
+        }
+        let alerts = AccountNotifications(defaults: defaults, system: system)
+        await alerts.set(true)
+        await alerts.receive(try state(nil))
+        await alerts.receive(try state("Work ends in days."))
+        await alerts.receive(try state("Work ends tomorrow."))
+        let restarted = AccountNotifications(defaults: defaults, system: system)
+        await restarted.receive(try state("Work ends tomorrow."))
+        #expect(sent == ["Claude sign-in on Laptop: Work ends in days."])
+        await restarted.receive(try state("Work has ended.", ended: true))
+        await restarted.receive(try state("Work has ended.", ended: true))
+        #expect(sent.dropFirst() == ["Claude sign-in on Laptop: Work has ended."])
+        // A new sign-in starts over.
+        await restarted.receive(try state(nil))
+        await restarted.receive(try state("Work ends in days."))
+        #expect(sent.count == 3)
+    }
+
     @Test func notificationsReflectChangesInSystemSettings() async {
         let suite = "tally-mac-tests-\(UUID().uuidString)", defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
-        let alerts = FailoverNotifications(defaults: defaults, system: .init(request: { false }, denied: { false }, post: { _, _ in }))
+        let alerts = AccountNotifications(defaults: defaults, system: .init(request: { false }, denied: { false }, post: { _, _ in }))
         await alerts.set(true)
         #expect(alerts.isBlocked)
         await alerts.readPermission()

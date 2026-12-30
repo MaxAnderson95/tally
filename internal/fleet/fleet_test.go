@@ -47,10 +47,11 @@ type providers struct {
 	sonnet int // used percentage of every account's one-model window
 	used   map[string]string
 	paid   map[string]bool // accounts that bill beyond their plan
+	dead   map[string]bool // accounts whose tokens are refused
 }
 
 func newProviders() *providers {
-	p := &providers{Providers: testkit.NewProviders(), used: map[string]string{}, paid: map[string]bool{}}
+	p := &providers{Providers: testkit.NewProviders(), used: map[string]string{}, paid: map[string]bool{}, dead: map[string]bool{}}
 	account := func(r *http.Request) string { return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") }
 	p.Handle(profileRoute, func(r *http.Request) (int, string) {
 		return 200, `{"account":{"uuid":"` + account(r) + `"},"organization":{"uuid":"org"}}`
@@ -58,6 +59,9 @@ func newProviders() *providers {
 	p.Handle(usageRoute, func(r *http.Request) (int, string) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
+		if p.dead[account(r)] {
+			return 401, ""
+		}
 		return 200, `{"five_hour":{"utilization":` + p.used[account(r)] + `,"resets_at":null},"seven_day":{"utilization":10,"resets_at":null},"seven_day_sonnet":{"utilization":` + strconv.Itoa(p.sonnet) + `,"resets_at":null},"extra_usage":{"is_enabled":` + strconv.FormatBool(p.paid[account(r)]) + `}}`
 	})
 	p.Respond(creditsRoute, `{"credits":[{"id":"later","status":"available","expires_at":null},{"id":"first","status":"available","expires_at":"2099-01-01T00:00:00Z"}]}`)
@@ -69,6 +73,12 @@ func (p *providers) set(account, used string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.used[account] = used
+}
+
+func (p *providers) refuse(account string, refused bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.dead[account] = refused
 }
 
 func (p *providers) bills(account string) {
@@ -283,7 +293,7 @@ func TestNameAndIconFollowTheMachineEverywhere(t *testing.T) {
 
 func TestPartialObservationWinsOverAnotherMachinesReading(t *testing.T) {
 	a, b, _ := pair(t)
-	if err := a.Observe(api.Observation{LoginID: "a-shared", Windows: []api.ObservedWindow{{ID: "session", UsedPercent: 98.5}}}); err != nil {
+	if err := a.Observe(t.Context(), api.Observation{LoginID: "a-shared", Windows: []api.ObservedWindow{{ID: "session", UsedPercent: 98.5}}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range []*machine{a, b} {
@@ -369,7 +379,7 @@ func TestFailoverSwitchesOnlyToListedAccountsWithAllowance(t *testing.T) {
 	})
 	observe := func(login string, used float64) {
 		t.Helper()
-		if err := m.Observe(api.Observation{LoginID: login, Windows: []api.ObservedWindow{{ID: "session", UsedPercent: used}}}); err != nil {
+		if err := m.Observe(t.Context(), api.Observation{LoginID: login, Windows: []api.ObservedWindow{{ID: "session", UsedPercent: used}}}); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -61,6 +61,10 @@ export function usedUp(subscription: Subscription, percent: number): boolean {
   )
 }
 
+/** What a person must do about sign-ins that have ended or soon will, on every machine. */
+export const signInNotices = (state: State): string[] =>
+  state.machines.flatMap((machine) => machine.logins.flatMap((login) => login.notice ?? []))
+
 /** One line for the account a session uses: its pinned login, else the machine's active one. */
 export function usageLine(
   state: State,
@@ -71,6 +75,7 @@ export function usageLine(
   const logins = thisMachine(state)?.logins.filter(({ integration }) => integration === integrationID) ?? []
   const login = logins.find(({ id }) => id === pinnedLoginID) ?? logins.find(({ active }) => active)
   if (!login) return undefined
+  if (login.needsSignIn) return `${login.label} · needs sign-in`
   return [login.label, tightest(subscriptionOf(state, login), now)].filter(Boolean).join(" · ")
 }
 
@@ -87,7 +92,7 @@ export function pinsText(state: State, machine: Machine, pins: ThreadPin[], now:
     const subscription = login && subscriptionOf(state, login)
     const low = subscription && usedUp(subscription, LOW_PERCENT)
     const follows = !pin.loginId
-    const attention = follows ? undefined : !login ? "account removed" : login.needsSignIn ? "needs sign-in" : low && "low"
+    const attention = follows ? undefined : !login ? "account removed" : login.needsSignIn ? (login.notice ?? "needs sign-in") : low && "low"
     const facts = [
       attention && `NEEDS ATTENTION: ${attention}`,
       pin.archived && "archived",
@@ -148,5 +153,13 @@ export function statusText(state: State, now: number): string {
     return `- ${machine.name}: ${facts.join("; ")}`
   })
 
-  return ["Accounts:", ...(subscriptions.length ? subscriptions : ["- none"]), "", "Machines:", ...machines].join("\n")
+  const notices = signInNotices(state).map((notice) => `- ${notice}`)
+  return [
+    ...(notices.length ? ["Needs attention:", ...notices, ""] : []),
+    "Accounts:",
+    ...(subscriptions.length ? subscriptions : ["- none"]),
+    "",
+    "Machines:",
+    ...machines,
+  ].join("\n")
 }

@@ -111,13 +111,19 @@ func fill(db *testkit.Database, laptop bool) {
 	}
 	key := func(key string) map[string]any { return map[string]any{"type": "key", "key": key} }
 	db.Add("cred_work"+suffix, "anthropic", "Work", !laptop, oauth("work"))
-	db.Add("cred_personal"+suffix, "anthropic", "Personal", laptop, oauth("personal"))
+	personal := "personal"
+	if !laptop {
+		personal = "personal-ended"
+	}
+	db.Add("cred_personal"+suffix, "anthropic", "Personal", laptop, oauth(personal))
 	db.Add("cred_api"+suffix, "anthropic", "Company API", false, key("sk-demo"))
 	openai := oauth("h." + base64.RawURLEncoding.EncodeToString([]byte(`{"https://api.openai.com/auth":{"chatgpt_user_id":"demo"}}`)) + ".s")
 	openai["metadata"] = map[string]any{"accountID": "demo-workspace"}
 	db.Add("cred_openai"+suffix, "openai", "Personal", true, openai)
 	if laptop {
-		db.Add("cred_side"+suffix, "anthropic", "Side project", false, oauth("side"))
+		side := oauth("side")
+		side["metadata"] = map[string]any{"refreshExpires": time.Now().AddDate(0, 0, 5).UnixMilli()}
+		db.Add("cred_side"+suffix, "anthropic", "Side project", false, side)
 		db.Add("cred_go"+suffix, "opencode-go", "Go", true, key("go-demo"))
 		db.Thread("ses_pinned_1", "", "Release notes", `{"sessionAccount":{"anthropic":"cred_side_laptop"}}`)
 		db.Thread("ses_pinned_2", "", "Fix the login page", `{"sessionAccount":{"anthropic":"cred_side_laptop"}}`)
@@ -150,9 +156,12 @@ func fakeProviders() *testkit.Providers {
 		if plan == "" {
 			plan = `"organization_type":"claude_max"`
 		}
-		return 200, fmt.Sprintf(`{"account":{"uuid":%q},"organization":{"uuid":"org",%s}}`, bearer(r), plan)
+		return 200, fmt.Sprintf(`{"account":{"uuid":%q},"organization":{"uuid":"org",%s}}`, strings.TrimSuffix(bearer(r), "-ended"), plan)
 	})
 	p.Handle("api.anthropic.com/api/oauth/usage", func(r *http.Request) (int, string) {
+		if bearer(r) == "personal-ended" {
+			return 401, ""
+		}
 		used := map[string][3]int{"work": {97, 64, 20}, "personal": {38, 71, 5}, "side": {0, 3, 0}}[bearer(r)]
 		return 200, fmt.Sprintf(`{"five_hour":{"utilization":%d,"resets_at":%q},"seven_day":{"utilization":%d,"resets_at":%q},
 			"limits":[{"kind":"weekly_scoped","group":"weekly","percent":%d,"resets_at":%q,"scope":{"model":{"display_name":"Fable"}}}],

@@ -61,12 +61,12 @@ func pinnable(state api.State, l, active api.Login) bool {
 }
 
 // movePinnedThreads keeps every thread, idle ones included, on the first account
-// in its pin's order that has allowance. A thread leaves a used-up account for
-// a backup, and returns to a better one that has allowance again. When none can
-// take over, it stays where the provider refuses it, but leaves an account that
-// would bill beyond its plan to follow the active one until its pin has
-// allowance again. The plugin's guard is what stops a thread that has nowhere
-// to go.
+// in its pin's order that is signed in and has allowance. A thread leaves a
+// used-up or signed-out account for a backup, and returns to a better one that
+// works again. When none can take over, it stays on a used-up account, where the
+// provider refuses it, but leaves one that is signed out or would bill beyond its
+// plan to follow the active account until its pin works again. The plugin's guard
+// is what stops a thread that has nowhere to go.
 func (f *Fleet) movePinnedThreads(ctx context.Context) {
 	if !f.logins.Ready() {
 		return
@@ -87,6 +87,15 @@ func (f *Fleet) movePinnedThreads(ctx context.Context) {
 		}
 		next, from, to := nextPin(state, pin, thresholds[pin.Integration])
 		if to == "" {
+			continue
+		}
+		uses := next.LoginID
+		if uses == "" {
+			active, _, _ := activeIn(state, state.Machines[0].Logins, pin.Integration)
+			uses = active.ID
+		}
+		if !f.logins.Works(ctx, uses) {
+			f.unmoved[pin.SessionID] = f.cfg.Now() // by the next try, the refusal is confirmed or gone
 			continue
 		}
 		f.pinning.Lock()
@@ -128,12 +137,12 @@ func nextPin(state api.State, pin api.ThreadPin, threshold float64) (next api.Th
 		better = order // a key bills for every token, so any subscription is better
 	}
 	l, found := target(state, usable, current, better, threshold+returnMargin, api.KindSubscription)
-	if !found && usedUp(s, threshold) != "" {
+	if !found && (current.NeedsSignIn || usedUp(s, threshold) != "") {
 		l, found = target(state, usable, current, pin.BackupLoginIDs, threshold, api.KindSubscription)
 		if !found {
 			l, found = target(state, usable, current, order, threshold, api.KindAPIKey)
 		}
-		if !found && billsBeyondPlan(s) {
+		if !found && (current.NeedsSignIn || billsBeyondPlan(s)) {
 			if _, ok := target(state, usable, current, []string{active.ID}, threshold, ""); ok {
 				pin.LoginID, pin.PreferredLoginIDs, pin.BackupLoginIDs = "", order, nil
 				return pin, current.Label, activeAccount

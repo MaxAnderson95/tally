@@ -29,6 +29,7 @@ extension Fault.Code {
     public static let resetBlocked = Self(rawValue: "reset_blocked")
     public static let resetConflict = Self(rawValue: "reset_conflict")
     public static let credentialsExpired = Self(rawValue: "credentials_expired")
+    public static let credentialsRejected = Self(rawValue: "credentials_rejected")
 
     // Made by this client.
     /// No server answered.

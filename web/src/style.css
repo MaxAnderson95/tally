@@ -198,6 +198,9 @@ button.danger,
 .warning {
   color: var(--warning);
 }
+.risk {
+  color: var(--risk);
+}
 h1:focus {
   outline: none;
 }

@@ -2,7 +2,7 @@
 import type { IntegrationInfo } from "@opencode/client"
 import { Plugin } from "@opencode/plugin/tui"
 import { createMemo, createSignal, For, Show } from "solid-js"
-import { subscriptionOf, tightest, usageLine } from "./display.ts"
+import { signInNotices, subscriptionOf, tightest, usageLine } from "./display.ts"
 import {
   canReplace,
   readPins,
@@ -252,13 +252,18 @@ export default Plugin.define({
           synced()
           return accountLines(context.data.location.integration.list(location) ?? [], pinsOf(input.sessionID))
         })
+        const notices = createMemo(() => {
+          const current = state()
+          return current ? signInNotices(current) : []
+        })
         return (
-          <Show when={lines().length}>
+          <Show when={lines().length || notices().length}>
             <box flexDirection="column">
               <text fg={context.theme.text.base}>
                 <b>Accounts</b>
               </text>
               <For each={lines()}>{(line) => <text fg={context.theme.text.muted}>{line}</text>}</For>
+              <For each={notices()}>{(notice) => <text fg={context.theme.text.feedback.warning.base}>{notice}</text>}</For>
             </box>
           </Show>
         )

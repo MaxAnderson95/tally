@@ -26,7 +26,7 @@ type failover struct {
 	api.FailoverSettings
 	Last *api.FailoverSwitch `json:"last"`
 	// Chosen is the login Tally switched to, until another one is active. A
-	// login a person chose is left only when it is used up.
+	// login a person chose is left only when it is used up or signed out.
 	Chosen string `json:"chosen"`
 
 	problem *api.Fault
@@ -131,6 +131,16 @@ func (f *Fleet) runFailover(ctx context.Context) {
 	state := f.Snapshot()
 	for integration, rule := range enabled {
 		from, to, reason, problem := decide(state, integration, rule)
+		doubted := false
+		for to != "" && !f.logins.Works(ctx, to) {
+			// Once the refusal is confirmed, the next account in the list takes over.
+			state = f.Snapshot()
+			if doubted = !needsSignIn(state, to); doubted {
+				to = ""
+				break
+			}
+			from, to, reason, problem = decide(state, integration, rule)
+		}
 		if to != "" {
 			err := f.Switch(ctx, to)
 			// OpenCode can switch without its answer arriving.
@@ -152,7 +162,7 @@ func (f *Fleet) runFailover(ctx context.Context) {
 				_ = f.save("failover", f.failover)
 				f.cfg.Log.Info("switched account", "integration", integration, "from", from, "to", to, "reason", reason)
 			}
-			if to != "" || problem != nil && problem.Code != noTarget {
+			if to != "" || doubted || problem != nil && problem.Code != noTarget {
 				current.triedAt = f.cfg.Now()
 			}
 		}
@@ -162,21 +172,34 @@ func (f *Fleet) runFailover(ctx context.Context) {
 
 const noTarget = "failover_no_target"
 
-// decide returns the login to switch to, or none. A used-up login is left for
-// the first one listed that has allowance. A login that Tally chose itself is
-// also left for a subscription listed ahead of it that has allowance again, or
-// for any listed one when it is an API key, because a key bills for every token.
+func needsSignIn(state api.State, loginID string) bool {
+	return slices.ContainsFunc(state.Machines[0].Logins, func(l api.Login) bool { return l.ID == loginID && l.NeedsSignIn })
+}
+
+// decide returns the login to switch to, or none. A login that is used up or
+// signed out is left for the first one listed that has allowance. A login that
+// Tally chose itself is also left for a subscription listed ahead of it that has
+// allowance again, or for any listed one when it is an API key, because a key
+// bills for every token.
 func decide(state api.State, integration string, rule failover) (from, to, reason string, problem *api.Fault) {
 	logins := state.Machines[0].Logins
 	active, current, ok := activeIn(state, logins, integration)
 	if !ok {
 		return "", "", "", nil
 	}
-	if label := usedUp(current, rule.ThresholdPercent); label != "" {
-		if to, ok := target(state, logins, active, rule.LoginIDs, rule.ThresholdPercent, ""); ok {
-			return active.ID, to.ID, fmt.Sprintf("%s limit of %s reached %g%% remaining or less.", label, active.Label, rule.ThresholdPercent), nil
+	label, trouble := usedUp(current, rule.ThresholdPercent), " is nearly used up"
+	if active.NeedsSignIn {
+		trouble = " is signed out"
+	}
+	if active.NeedsSignIn || label != "" {
+		to, ok := target(state, logins, active, rule.LoginIDs, rule.ThresholdPercent, "")
+		switch {
+		case !ok:
+			return "", "", "", &api.Fault{Code: noTarget, Message: active.Label + trouble + ", and no account in the list has allowance left."}
+		case active.NeedsSignIn:
+			return active.ID, to.ID, active.Label + trouble + ".", nil
 		}
-		return "", "", "", &api.Fault{Code: noTarget, Message: active.Label + " is nearly used up, and no account in the list has allowance left."}
+		return active.ID, to.ID, fmt.Sprintf("%s limit of %s reached %g%% remaining or less.", label, active.Label, rule.ThresholdPercent), nil
 	}
 	if rule.Chosen != active.ID {
 		return "", "", "", nil
@@ -237,7 +260,8 @@ func target(state api.State, logins []api.Login, active api.Login, ids []string,
 
 // takesOver reports whether a login has allowance to replace another one.
 func takesOver(state api.State, l, current api.Login, threshold float64) (api.Subscription, bool) {
-	if l.ID == current.ID || l.NeedsSignIn || l.SubscriptionID == current.SubscriptionID {
+	// Another login to the same subscription helps only when this one is signed out.
+	if l.ID == current.ID || l.NeedsSignIn || l.SubscriptionID == current.SubscriptionID && !current.NeedsSignIn {
 		return api.Subscription{}, false
 	}
 	s, err := find(state, l.SubscriptionID)

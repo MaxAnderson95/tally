@@ -111,7 +111,7 @@ final class Stage {
         tally.state = state
         tally.connection = .live
         tally.client = Client(id: "owner", name: "Tally on this Mac", access: .full, createdAt: nil, machineId: nil)
-        let alerts = FailoverNotifications(defaults: defaults, system: .init(request: { true }, denied: { false }, post: { _, _ in }))
+        let alerts = AccountNotifications(defaults: defaults, system: .init(request: { true }, denied: { false }, post: { _, _ in }))
         session = Session(tally: tally, notifications: alerts) { live == nil ? state.generatedAt : .now }
         let agent = LaunchAgent(plistName: "test.plist", program: directory, server: LocalServer(url: URL(string: "http://127.0.0.1:7484")!, stateDirectory: directory),
                                 log: URL.homeDirectory.appending(path: ".local/state/tally/server.log"))

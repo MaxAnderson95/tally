@@ -23,7 +23,7 @@ private func subscription(_ id: String, _ windows: QuotaWindow..., provider: Int
 }
 
 private func login(_ id: String, _ integration: Integration = .anthropic, active: Bool = false, needsSignIn: Bool = false) -> Login {
-    Login(id: id, subscriptionId: id, integration: integration, label: id, active: active, needsSignIn: needsSignIn)
+    Login(id: id, subscriptionId: id, integration: integration, label: id, active: active, needsSignIn: needsSignIn, notice: nil)
 }
 
 private func machine(_ logins: Login..., connection: Machine.Connection = .local) -> Machine {

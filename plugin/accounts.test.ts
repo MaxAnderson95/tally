@@ -49,7 +49,7 @@ function t3Code(threads: Record<string, T3Thread>, data = "userdata") {
 }
 
 /** `left` is what Tally shows as remaining for each account, with failover at 10%. Without it Tally doesn't answer. */
-function harness(options: { broken?: string[]; id?: string; left?: Record<string, number>; t3?: string } = {}) {
+function harness(options: { broken?: string[]; ended?: string[]; id?: string; left?: Record<string, number>; t3?: string } = {}) {
   const sessions = new Map<string, FakeSession>([
     ["root", { id: "root", metadata: { other: 1 } }],
     ["child", { id: "child", parentID: "root", metadata: { sessionAccount: { anthropic: "cred_stale" } } }],
@@ -74,12 +74,15 @@ function harness(options: { broken?: string[]; id?: string; left?: Record<string
       connection: {
         resolve: async ({ id }: { id: string }) => {
           if (options.broken?.includes(id)) throw new Error("refresh failed")
+          if (options.ended?.includes(id)) throw new Error("", { cause: new Error("token refresh failed (400): Refresh token expired") })
           return { type: "oauth", access: `token-${id}` }
         },
       },
     },
   } as unknown as Context
+  const refused = new Set<string>()
   const tally = {
+    renewalRefused: async (id: string) => void refused.add(id),
     state: async () => {
       if (!options.left) throw new Error("Tally is not running")
       const state = fixture()
@@ -88,7 +91,7 @@ function harness(options: { broken?: string[]; id?: string; left?: Record<string
       const [subscription] = state.subscriptions
       const usage = subscription!.usage!
       machine.failover = [{ integration: integration.id, thresholdPercent: 10 } as (typeof machine.failover)[number]]
-      machine.logins = Object.keys(options.left).map((id) => ({ ...login!, id, subscriptionId: `sub_${id}` }))
+      machine.logins = Object.keys(options.left).map((id) => ({ ...login!, id, subscriptionId: `sub_${id}`, needsSignIn: refused.has(id) }))
       state.subscriptions = Object.entries(options.left).map(([id, remainingPercent]) => ({
         ...subscription!,
         id: `sub_${id}`,
@@ -143,6 +146,21 @@ describe("accounts", () => {
     await accounts.set("root", "anthropic", "cred_home")
     expect(await accounts.pinned("root", "anthropic")).toBeUndefined()
     expect(notices).toHaveLength(1)
+  })
+
+  test("keeps an account whose sign-in ended in the order, so the thread returns after a new one", async () => {
+    const { accounts, sessions, integration } = harness({ ended: ["cred_home"], left: { cred_home: 50, cred_third: 50 } })
+    integration.connections.push(third as never)
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_third", "cred_api"] },
+    }
+    expect((await accounts.pinned("root", "anthropic"))?.connection.label).toBe("Third")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_third" },
+      tallyBackupAccounts: { anthropic: ["cred_api"] },
+      tallyPreferredAccounts: { anthropic: ["cred_home"] },
+    })
   })
 
   test("uses the first backup that can sign in, right away and with one notice", async () => {

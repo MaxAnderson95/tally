@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 import { BACKUPS_KEY, canReplace, METADATA_KEY, PREFERRED_KEY, readLists, readPins, type CredentialConnection } from "./rpc.ts"
 import { subscriptionOf, thisMachine, usedUp } from "./display.ts"
+import { needsSignIn } from "./refresher.ts"
 import type { Credential } from "./swap.ts"
 import { delegators, T3_HOME } from "./t3.ts"
 import type { Tally } from "./tally.ts"
@@ -15,7 +16,10 @@ export interface Pinned {
 interface Pin {
   account?: string
   backups: string[]
-  /** The used-up accounts it left. The Tally server returns the thread to one after a reset, even one without a pin. */
+  /**
+   * The used-up or signed-out accounts it left. The Tally server returns the thread to one after a reset or a new
+   * sign-in, even a thread without a pin.
+   */
   preferred: string[]
 }
 
@@ -49,7 +53,7 @@ export interface Accounts {
   /** The credentials of every saved account that can sign in. */
   saved(integrationID: string): Promise<Credential[]>
   /**
-   * Moves the thread to a backup that isn't used up and can sign in, or to the default account without one, unless it
+   * Moves the thread to a backup that isn't used up or signed out, or to the default account without one, unless it
    * already left the pinned one, and tells the user why. False when there is nothing to fall back to because the pinned
    * account is also the default.
    */
@@ -59,7 +63,7 @@ export interface Accounts {
 // Every location's plugin instance shares this process and can write the same session.
 let writes: Promise<unknown> = Promise.resolve()
 
-export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T3_HOME): Accounts {
+export function createAccounts(ctx: Context, tally: Pick<Tally, "state" | "renewalRefused">, t3 = T3_HOME): Accounts {
   const root = async (sessionID: string) => {
     let session = await ctx.session.get({ sessionID })
     while (session.parentID) session = await ctx.session.get({ sessionID: session.parentID })
@@ -130,15 +134,19 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
   }
 
   const resolve = (connection: CredentialConnection) =>
-    ctx.integration.connection.resolve(connection).catch(() => undefined)
+    ctx.integration.connection.resolve(connection).catch(async (error: unknown) => {
+      if (needsSignIn(error)) await tally.renewalRefused(connection.id)
+      return undefined
+    })
 
-  /** Tells whether Tally shows an account as used up. Undefined without a reading to rely on. */
-  const readUsedUp = async (integrationID: string) => {
+  /** Tells whether Tally shows an account as used up or signed out. Undefined without a reading to rely on. */
+  const readUnusable = async (integrationID: string) => {
     const state = await tally.state().catch(() => undefined)
     const machine = state && thisMachine(state)
     const threshold = machine?.failover.find((rule) => rule.integration === integrationID)?.thresholdPercent ?? 0
     return (id: string, margin = 0) => {
       const login = machine?.logins.find((item) => item.id === id)
+      if (login?.needsSignIn) return true
       const subscription = state && login && subscriptionOf(state, login)
       if (!subscription?.usage) return undefined
       if (usedUp(subscription, threshold + margin)) return true
@@ -155,13 +163,13 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
     const pinnedSession = await holder(sessionID, integrationID)
     const before = readPin(pinnedSession.metadata, integrationID)
     const order = [...new Set([...before.preferred, pinned.id, ...before.backups])]
-    const isUsedUp = await readUsedUp(integrationID)
+    const isUnusable = await readUnusable(integrationID)
     const isKey = (item: CredentialConnection) => item.method === "key"
     const candidates = order
       .flatMap((id) => accounts.filter((item) => item.id === id && id !== pinned.id && canReplace(integrationID, item, active)))
-      // The thread left its preferred subscriptions because they were used up, so only a reading can bring one back.
+      // The thread left its preferred subscriptions because they couldn't be used, so only a reading can bring one back.
       .filter((item) =>
-        before.preferred.includes(item.id) && !isKey(item) ? isUsedUp(item.id, RETURN_MARGIN) === false : !isUsedUp(item.id),
+        before.preferred.includes(item.id) && !isKey(item) ? isUnusable(item.id, RETURN_MARGIN) === false : !isUnusable(item.id),
       )
       // API keys come last, because they bill per token.
       .toSorted((a, b) => Number(isKey(a)) - Number(isKey(b)))
@@ -171,9 +179,9 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
       next = candidate
       break
     }
-    // An account that refuses without being used up still seems to have allowance, so the server would send the thread
-    // straight back to it. It leaves the order.
-    const others = order.filter((id) => (id === pinned.id ? isUsedUp(id) : accounts.some((item) => item.id === id)))
+    // An account that refuses while Tally shows it as usable leaves the order, because the server would send the thread
+    // straight back to it.
+    const others = order.filter((id) => (id === pinned.id ? isUnusable(id) : accounts.some((item) => item.id === id)))
     // Pinning the default keeps the others, which can work again after a reset or an outage. An API key is only followed:
     // it has no limit that would ever move the thread off it.
     const keepsOrder = others.some((id) => id !== pinned.id) || before.preferred.length > 0
@@ -187,9 +195,9 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state">, t3 = T
       const rest = others.filter((id) => id !== account?.id)
       const position = account && order.includes(account.id) ? order.indexOf(account.id) : order.length
       const isKeyID = (id: string) => accounts.some((item) => item.id === id && isKey(item))
-      // A subscription skipped for another reason than its usage goes behind, for the same reason as above.
+      // A subscription skipped while Tally shows it as usable goes behind, for the same reason as above.
       const preferred = rest.filter(
-        (id) => order.indexOf(id) < position && (before.preferred.includes(id) || isUsedUp(id) || isKeyID(id)),
+        (id) => order.indexOf(id) < position && (before.preferred.includes(id) || isUnusable(id) || isKeyID(id)),
       )
       // First in the order, a key would look like the user's choice, and the server would never leave it.
       if (next && isKey(next) && !preferred.length) return { account: next.id, backups: [], preferred: rest }

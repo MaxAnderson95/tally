@@ -55,12 +55,13 @@ struct AccountDetails: View {
                 if login.id != logins.first?.login.id { Hairline() }
                 let connection = login.integration.connection(subscription.kind)
                 let facts = [source == connection ? nil : connection, login.label == subscription.name ? nil : login.label,
-                             machine.isOffline ? "Offline" : login.needsSignIn ? "Sign in to OpenCode" : nil].compactMap(\.self)
+                             machine.isOffline ? "Offline" : login.needsSignIn && login.notice == nil ? "Signed out" : nil].compactMap(\.self)
                 HStack(spacing: 10) {
                     Image(systemName: Theme.Symbol.machine(machine.icon)).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).frame(width: 20).accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Name(machine.name, Theme.strong)
                         if !facts.isEmpty { Note(facts.joined(separator: ", ")) }
+                        if let notice = login.notice { Note(notice, login.needsSignIn ? Theme.warning : Theme.risk) }
                     }
                     Spacer(minLength: 8)
                     if login.active {

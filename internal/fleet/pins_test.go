@@ -120,7 +120,7 @@ func TestPinnedThreadsLeaveAUsedUpAccount(t *testing.T) {
 	}
 	observe := func(login string, used float64) {
 		t.Helper()
-		if err := m.Observe(api.Observation{LoginID: login, Windows: []api.ObservedWindow{{ID: "session", UsedPercent: used}}}); err != nil {
+		if err := m.Observe(t.Context(), api.Observation{LoginID: login, Windows: []api.ObservedWindow{{ID: "session", UsedPercent: used}}}); err != nil {
 			t.Fatal(err)
 		}
 	}

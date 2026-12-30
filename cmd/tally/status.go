@@ -101,7 +101,7 @@ func render(w io.Writer, state api.State) error {
 			plan = *s.Plan
 		}
 		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", s.Provider, s.Name, plan, left(s, state.GeneratedAt), cmp.Or(strings.Join(active, ", "), "-"))
-		if s.Reading.Error != nil {
+		if s.Reading.Error != nil && s.Reading.Error.Code != "credentials_rejected" { // the login's notice says more
 			notes = append(notes, fmt.Sprintf("%s %s: %s", s.Provider, s.Name, s.Reading.Error.Message))
 		}
 	}
@@ -114,6 +114,11 @@ func render(w io.Writer, state api.State) error {
 		}
 		if m.OpenCode.Error != nil {
 			notes = append(notes, m.Name+": "+m.OpenCode.Error.Message)
+		}
+		for _, l := range m.Logins {
+			if l.Notice != nil {
+				notes = append(notes, *l.Notice)
+			}
 		}
 	}
 	for _, note := range notes {

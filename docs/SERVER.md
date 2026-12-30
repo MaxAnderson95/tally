@@ -67,11 +67,19 @@ A linked machine that is offline keeps showing its last report. Commands for it 
 - **The active account, failover rules and recorded activity** belong to each machine.
 - **Credentials** never leave their machine.
 
+## Sign-ins that end
+
+Each machine judges its own logins, so an account can be signed out on one machine and keep working on another. A login counts as signed out when its provider refuses its token on that machine twice, at least a minute apart, or refuses to give OpenCode a new one, which the OpenCode plugin reports. A failed connection, a sleeping computer, a rate limit or a provider's own error never counts. Even while another machine reads the same account, Tally tries each machine's own token about every 10 minutes.
+
+Every client then names the machine and what to do there. For Claude that is `/claude-login` in OpenCode. The message goes away by itself within seconds of a new sign-in. Until then Tally tries the refused token again every 15 minutes, in case the provider was wrong.
+
+Anthropic ends a Claude sign-in about 30 days after it was made, however often it is used. When the login in OpenCode records that date, as `refreshExpires` in its metadata, Tally warns from 6 days before it. Anthropic can end the sign-in up to 3 days early. The Mac app can also notify you, once before a sign-in ends and once when it has.
+
 ## Failover
 
 Failover is off until you turn it on for a provider on a machine and list the accounts it may use, in order. When any account-wide limit of the active account has 2% or less remaining, Tally switches to the first listed account with allowance left. The threshold can be changed. For an account that bills beyond its plan, because extra usage is on or it holds credits, a single model's limit counts too. An API key is used only if it is listed.
 
-Tally also goes back up the list. When it switched accounts itself and a subscription listed ahead of the active one has allowance again, it switches back to that one. Because keys bill per token, it leaves a key for any listed subscription. An account counts once it is 5 points above the threshold, so two slightly different readings don't cause a switch; a reset clears that easily. An account you choose yourself stays active until it is used up. Failover does not move a thread pinned to an account.
+Tally also goes back up the list. When it switched accounts itself and a subscription listed ahead of the active one has allowance again, it switches back to that one. Because keys bill per token, it leaves a key for any listed subscription. An account counts once it is 5 points above the threshold, so two slightly different readings don't cause a switch; a reset clears that easily. An account you choose yourself stays active until it is used up. Failover also leaves an account that is signed out on this machine. Before each switch Tally asks the provider whether it still accepts the next account's token, and skips an account that needs a sign-in. Failover does not move a thread pinned to an account.
 
 Tally reads usage about every two minutes. With the OpenCode plugin installed it also sees usage in each response, so it can switch sooner.
 
@@ -79,7 +87,7 @@ Tally reads usage about every two minutes. With the OpenCode plugin installed it
 
 [Tally's OpenCode plugin](../plugin/README.md) lets one thread use another account than the machine's active one. The server lists and changes these pins on any linked machine, through the plugin's tools or the API (`/api/v2/machines/{machineId}/thread-pins`). It accepts an OpenCode session ID, or the ID of a T3 Code thread, which it looks up in T3 Code's database under `~/.t3`.
 
-A pin can name backup accounts. When the pinned account is used up, by the same measure as failover, the server moves the thread to the first backup with allowance left, API keys last, even if the thread is idle and failover is off. After a reset the thread returns to the best account of its pin, in the order you gave. Without a usable backup the thread stays, and the plugin moves it to the active account when the provider refuses it. The exception is an account that bills beyond its plan: its threads follow the active account at once if that has allowance, and go back to their pin after a reset. The server log names each thread it moves.
+A pin can name backup accounts. When the pinned account is used up, by the same measure as failover, the server moves the thread to the first backup with allowance left, API keys last, even if the thread is idle and failover is off. After a reset the thread returns to the best account of its pin, in the order you gave. Without a usable backup the thread stays, and the plugin moves it to the active account when the provider refuses it. The exception is an account that bills beyond its plan: its threads follow the active account at once if that has allowance, and go back to their pin after a reset. A pinned account that is signed out is left in the same way, for a backup or else for the active account, and the thread returns after a new sign-in. The server log names each thread it moves.
 
 ## API
 

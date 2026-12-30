@@ -84,7 +84,7 @@ export function old(state: State): State {
 /** Why a reading cannot be trusted, in the words of a row. */
 export function issue(s: Subscription, l?: Login, lost = false) {
   return l?.needsSignIn
-    ? "Sign in to OpenCode"
+    ? "Signed out"
     : s.reading.error
       ? "Reading failed"
       : s.reading.stale && !lost

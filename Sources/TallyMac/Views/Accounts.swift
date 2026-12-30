@@ -61,6 +61,12 @@ struct Accounts: View {
                         Hairline()
                         Note(error.message, Theme.warning).padding(12)
                     }
+                    ForEach(machine.logins) { login in
+                        if let notice = login.notice {
+                            Hairline()
+                            Note(notice, login.needsSignIn ? Theme.warning : Theme.risk).padding(12)
+                        }
+                    }
                     let slots = Slot.active(on: machine, in: state, now: session.now)
                     if slots.isEmpty, machine.openCode.error == nil {
                         Hairline()
@@ -160,12 +166,12 @@ struct Chooser: View {
                 if login.active {
                     EmptyView()
                 } else if login.needsSignIn {
-                    Text("Sign in to OpenCode").face(Theme.small, Theme.secondary)
+                    Text("Signed out").face(Theme.small, Theme.secondary)
                 } else {
                     UseButton(login: login, machine: slot.machine, kind: isBest ? .primary : .plain, title: "Use", fills: true).frame(width: 64)
                 }
             }
-            if login.active, login.needsSignIn { Note("Sign in to OpenCode") }
+            if let notice = login.notice { Note(notice, login.needsSignIn ? Theme.warning : Theme.risk) }
             if !subscription.isKey {
                 let readings = candidate.quota.windows
                 if readings.isEmpty {
@@ -185,7 +191,8 @@ struct Chooser: View {
 struct Facts: View {
     let subscription: Subscription
     var body: some View {
-        if let error = subscription.reading.error { Note(error.message, Theme.warning) }
+        // The login's own notice covers a rejected one, and says where to sign in.
+        if let error = subscription.reading.error, error.code != .credentialsRejected { Note(error.message, Theme.warning) }
         if let extras = subscription.usage?.extras, !extras.isEmpty { Note(extras.joined(separator: "   ")) }
     }
 }

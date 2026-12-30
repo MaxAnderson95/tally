@@ -4,6 +4,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { createLoop } from "./loop.ts"
 import { Refresher } from "./refresher.ts"
+import { createTally } from "./tally.ts"
 
 type Context = Pick<Parameters<Plugin.Plugin["setup"]>[0], "integration">
 
@@ -21,7 +22,8 @@ const log = (line: string) => {
   } catch {}
 }
 
-const refresher = new Refresher({ now: Date.now, log })
+const tally = createTally()
+const refresher = new Refresher({ now: Date.now, log, refused: (id) => void tally.renewalRefused(id) })
 
 const loop = createLoop<Context>({
   tick: (ctx) =>
