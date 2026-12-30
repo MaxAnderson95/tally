@@ -75,7 +75,7 @@ Every client then names the machine and what to do there. For Claude that is `/c
 
 A new sign-in can give an account a new ID in OpenCode. The account then keeps its place in the failover list and in every pin, because Tally recognizes the provider account behind the new login. A replaced OpenCode Go or API key counts as a new account.
 
-Anthropic ends a Claude sign-in about 30 days after it was made, however often it is used. When the login in OpenCode records that date, as `refreshExpires` in its metadata, Tally warns from 6 days before it. Anthropic can end the sign-in up to 3 days early. The Mac app can also notify you, once before a sign-in ends and once when it has.
+Anthropic ends a Claude sign-in about 30 days after it was made, however often it is used. When the login in OpenCode records that date, as `refreshExpires` in its metadata, Tally warns from 6 days before it. `/claude-login` renews it early. Anthropic can end the sign-in up to 3 days early. The Mac app can also notify you, once before a sign-in ends and once when it has.
 
 ## Failover
 
