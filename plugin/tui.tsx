@@ -114,7 +114,7 @@ export const accountLines = (used: Used[]): string[] =>
 export const switches = (before: Used[], after: Used[]): string[] =>
   after.flatMap(({ integration, account }) => {
     const old = before.find((item) => item.integration.id === integration.id)?.account
-    return old && old.label !== account.label ? [`Switched from ${old.label} to ${account.label}`] : []
+    return old && old.id !== account.id && old.label !== account.label ? [`Switched from ${old.label} to ${account.label}`] : []
   })
 
 function reason(error: unknown): string {

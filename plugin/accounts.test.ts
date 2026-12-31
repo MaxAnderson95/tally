@@ -537,4 +537,6 @@ test("switches names both accounts, only for a provider whose account changed", 
   expect(accountLines(left)).toEqual([])
   const renewed = accountsUsed([{ ...before[0]!, connections: [work, { ...home, id: "cred_new" }] }], { openai: "cred_new" })
   expect(switches(used, renewed)).toEqual([])
+  const renamed = accountsUsed([{ ...before[0]!, connections: [work, { ...home, label: "Home" }] }], { openai: "cred_home" })
+  expect(switches(used, renamed)).toEqual([])
 })

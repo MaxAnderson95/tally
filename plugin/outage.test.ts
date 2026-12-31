@@ -173,6 +173,18 @@ test("goes on with the account the server moves the thread to", async () => {
   expect(await refuse(2, "child")).toBe(0)
 })
 
+test("goes on when a pinned thread can fall back to a default account that changed", async () => {
+  const { refuse, show, pass, world } = harness({ work: 0, home: 0 })
+  world.order = { ids: ["mac_home"], pinned: true, defaultID: "mac_home" }
+  const held = refuse(2)
+  // Work has usage again before the Tally server makes it the default.
+  show({ work: 100 })
+  pass(1)
+  expect(await settled(held)).toBe(false)
+  world.order = { ...world.order, defaultID: "mac_work" }
+  expect(await held).toBeWithin(5_000, 15_000)
+})
+
 test("goes on with an API key that a person picks meanwhile", async () => {
   const { refuse, world, follow } = harness({ work: 0, home: 0 })
   const held = refuse(2)

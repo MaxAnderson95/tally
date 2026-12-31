@@ -199,8 +199,12 @@ export function createOutage(
         return again(attempt < LAST_ATTEMPT ? ANNOUNCED_MS : Math.max(ANNOUNCED_MS, reset - from + SWITCH_MS))
       // The reset ends the hold even if Tally can't be read by then.
       while (!stopped && steps.get(sessionID) === step && now() < reset + SWITCH_MS) {
-        const next = await look(await read())
-        if (next.room || hasMoved(next, current.id)) break
+        state = await read()
+        const next = await look(state)
+        // The request is refused once more on the pinned account, which moves the thread to the default one.
+        const { pinned, defaultID } = next.order
+        const canFallBack = state && pinned && defaultID && hasRoom(state, integrationID, defaultID)
+        if (next.room || hasMoved(next, current.id) || canFallBack) break
         await sleep()
       }
       return settled()
