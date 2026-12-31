@@ -31,7 +31,7 @@ export const subscriptionOf = (state: State, login: Login): Subscription | undef
   state.subscriptions.find(({ id, merged }) => id === login.subscriptionId || merged.some((other) => other.id === login.subscriptionId))
 
 /** Whether passing the plan's limits costs money: extra usage is on, or there are credits to spend. */
-function billsBeyondPlan({ usage }: Subscription): boolean {
+export function billsBeyondPlan({ usage }: Subscription): boolean {
   return !!usage && (!!usage.extraUsage?.enabled || !!usage.credits?.unlimited || Number(usage.credits?.balance) > 0)
 }
 
@@ -52,13 +52,35 @@ export function tightest(subscription: Subscription | undefined, now: number): s
   return [`${remaining(least)}${model}`, reset(least, now)].filter(Boolean).join(", ")
 }
 
-/** Whether a limit that matters is at or below `percent` remaining. A single model's counts only where passing it costs money. */
-export function usedUp(subscription: Subscription, percent: number): boolean {
+/** The limits that matter at or below `percent` remaining. A single model's counts only where passing it costs money. */
+export function usedUpWindows(subscription: Subscription, percent: number): Window[] {
   const paid = billsBeyondPlan(subscription)
-  return !!subscription.usage?.windows.some(
+  return (subscription.usage?.windows ?? []).filter(
     ({ scope, resetPassed, remainingPercent }) =>
       (scope === "account" || paid) && !resetPassed && (remainingPercent ?? 100) <= percent,
   )
+}
+
+export const usedUp = (subscription: Subscription, percent: number): boolean => usedUpWindows(subscription, percent).length > 0
+
+/** The remaining percentage at which an account counts as used up on this machine. */
+export const thresholdOf = (state: State, integrationID: string): number =>
+  thisMachine(state)?.failover.find((rule) => rule.integration === integrationID)?.thresholdPercent ?? 0
+
+/**
+ * Whether a login on this machine has more than the threshold and `margin` left. False when it is used up or signed out,
+ * undefined without a reading to rely on, as for an API key.
+ */
+export function hasRoom(state: State, integrationID: string, loginID: string, margin = 0): boolean | undefined {
+  const login = thisMachine(state)?.logins.find((item) => item.id === loginID)
+  if (!login) return undefined
+  if (login.needsSignIn) return false
+  const subscription = subscriptionOf(state, login)
+  if (!subscription?.usage) return undefined
+  if (usedUp(subscription, thresholdOf(state, integrationID) + margin)) return false
+  // An unused account's token expires, so that error is normal. Any other one means the account may not work.
+  const { error } = subscription.reading
+  return error && error.code !== "credentials_expired" ? undefined : true
 }
 
 /** What a person must do about sign-ins that have ended or soon will, on every machine. */

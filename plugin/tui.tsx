@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import type { IntegrationInfo } from "@opencode/client"
 import { Plugin } from "@opencode/plugin/tui"
-import { createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 import { signInNotices, subscriptionOf, tightest, usageLine } from "./display.ts"
 import {
   canReplace,
@@ -15,6 +15,8 @@ import {
 import type { State } from "./tally.ts"
 
 const REFRESH_MS = 15_000
+// How long after a person picks an account its change can arrive. The pick has its own toast.
+const PICKED_MS = 5_000
 
 interface Choice<Target> {
   title: string
@@ -82,19 +84,38 @@ export function machineChoices(state: State, now: number): Choice<ActivateInput>
     )
 }
 
-/** Sidebar lines naming the account a thread uses for every provider with at least two. */
-export function accountLines(
+interface Used {
+  integration: Pick<IntegrationInfo, "id" | "name">
+  account: CredentialConnection
+  pinned: boolean
+  /** Whether the provider has another account. */
+  hasOthers: boolean
+}
+
+/** The account a thread uses for every provider with a saved one. */
+export function accountsUsed(
   integrations: readonly Pick<IntegrationInfo, "id" | "name" | "connections">[],
   pins: Readonly<Record<string, string>>,
-): string[] {
+): Used[] {
   return integrations.flatMap(({ id, name, connections }) => {
     const accounts = connections.filter((item) => item.type === "credential")
-    if (accounts.length < 2) return []
     const pinned = accounts.find((item) => item.id === pins[id])
     // The host lists the default connection first.
-    return [`${name} · ${(pinned ?? accounts[0]).label}${pinned ? " (this thread)" : ""}`]
+    const account = pinned ?? accounts[0]
+    return account ? [{ integration: { id, name }, account, pinned: !!pinned, hasOthers: accounts.length > 1 }] : []
   })
 }
+
+/** Sidebar lines naming those accounts, where there is a choice. */
+export const accountLines = (used: Used[]): string[] =>
+  used.filter(({ hasOthers }) => hasOthers).map(({ integration, account, pinned }) => `${integration.name} · ${account.label}${pinned ? " (this thread)" : ""}`)
+
+/** A sentence for every provider whose account changed. A new sign-in to the same account keeps its label. */
+export const switches = (before: Used[], after: Used[]): string[] =>
+  after.flatMap(({ integration, account }) => {
+    const old = before.find((item) => item.integration.id === integration.id)?.account
+    return old && old.id !== account.id && old.label !== account.label ? [`Switched from ${old.label} to ${account.label}`] : []
+  })
 
 function reason(error: unknown): string {
   // RPC failures arrive as plain `{ type, message }` objects.
@@ -206,17 +227,44 @@ export default Plugin.define({
       void refresh()
     })
 
-    const run = (pick: (context: Plugin.Context) => Promise<void>) => () =>
-      pick(context)
+    // When a person last picked an account. Infinity while they are picking, because the change can arrive first.
+    let picked = 0
+    const run = (pick: (context: Plugin.Context) => Promise<void>) => () => {
+      picked = Infinity
+      return pick(context)
+        .finally(() => void (picked = Date.now()))
         .then(refresh)
         .then(() => {})
         .catch((error) =>
           context.ui.toast.show({ title: "Account not switched", message: reason(error), variant: "error" }),
         )
+    }
+
+    const pinsOf = (sessionID: string | undefined) =>
+      readPins(sessionID ? context.data.session.get(context.data.session.root(sessionID))?.metadata : undefined)
+
+    const usedBy = (sessionID: string | undefined) => {
+      synced()
+      return accountsUsed(context.data.location.integration.list(location) ?? [], pinsOf(sessionID))
+    }
 
     context.ui.slot({
       append: "app",
       render() {
+        // Tells a person about a switch they didn't pick in the thread they are looking at.
+        createEffect<{ sessionID?: string; used: Used[] }>(
+          (before) => {
+            const route = context.ui.router.current()
+            const sessionID = route.type === "session" ? route.sessionID : undefined
+            // Until the thread is loaded, its pin is unknown.
+            if (!sessionID || !context.data.session.get(context.data.session.root(sessionID))) return { used: [] }
+            const used = usedBy(sessionID)
+            if (sessionID === before.sessionID && Date.now() - picked > PICKED_MS)
+              for (const message of switches(before.used, used)) context.ui.toast.show({ message, variant: "info" })
+            return { sessionID, used }
+          },
+          { used: [] },
+        )
         context.keymap.layer(() => ({
           mode: "global",
           commands: [
@@ -242,16 +290,10 @@ export default Plugin.define({
       },
     })
 
-    const pinsOf = (sessionID: string | undefined) =>
-      readPins(sessionID ? context.data.session.get(context.data.session.root(sessionID))?.metadata : undefined)
-
     context.ui.slot({
       prepend: "sidebar.content",
       render(input) {
-        const lines = createMemo(() => {
-          synced()
-          return accountLines(context.data.location.integration.list(location) ?? [], pinsOf(input.sessionID))
-        })
+        const lines = createMemo(() => accountLines(usedBy(input.sessionID)))
         const notices = createMemo(() => {
           const current = state()
           return current ? signInNotices(current) : []
