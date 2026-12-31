@@ -26,6 +26,8 @@ export class TallyError extends Error {
 /** The Tally server this OpenCode process talks to. */
 export interface Tally {
   state(): Promise<State>
+  /** The state after reading usage from the providers now. */
+  refresh(): Promise<State>
   /** Calls a path under /api/v2. Resolves to parsed JSON, other text, or undefined without a body. */
   request(method: string, path: string, body?: unknown): Promise<unknown>
   /** Makes a login its machine's default account. */
@@ -97,6 +99,7 @@ export function createTally(env: Record<string, string | undefined> = process.en
 
   return {
     state,
+    refresh: async () => (await request("POST", "/refresh")) as State,
     request,
     activate: async (machineID, loginID) =>
       (await request("POST", `/machines/${encodeURIComponent(machineID)}/active`, { loginId: loginID })) as State,

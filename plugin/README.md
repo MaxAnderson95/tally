@@ -34,6 +34,8 @@ The OpenCode server reads these from its environment:
 
 The prompt footer shows the account this thread uses, with the account-wide window closest to its limit and its reset: `Work · 42% left, resets in 2h 10m`. The sidebar lists the account this thread uses for every provider with at least two. It also says which accounts on any machine need a new sign-in, or will within days. In a T3 Code delegate, both ignore a pin inherited from its parent thread.
 
+When Tally or the plugin moves the open thread to another account, a short note says so: `Switched from Work 2 to Personal`. The agent isn't told. T3 Code has no place for such a note.
+
 - `/account` pins this thread to an account. Choose **Follow default** to unpin it. From the home screen it starts a new thread, so the first message already uses the chosen account.
 - `/machine-account` changes the default account on this or a linked machine. Pinned threads keep their account.
 
@@ -59,16 +61,29 @@ A thread that T3 Code delegated uses its parent thread's pin and backups too, an
 Two things move a pinned thread:
 
 - **Before the account runs out, or when its sign-in ends:** the Tally server moves the thread to its first backup with usage left, and returns it to a better account of the pin after a reset or a new sign-in. The threshold is the one set for failover, 2% remaining unless changed. A thread on an account with extra usage on moves to the default account when no backup is ready. See [Pinned threads](../docs/SERVER.md#pinned-threads).
-- **When a request fails** because the account was removed, can't sign in or is out of usage: the plugin moves the thread to a better account of its pin that has usage again, else to its next backup, else to the default account, retries the request and adds a notice to the transcript. A delegate whose own pin has no backup goes to its parent thread's pin instead. It skips backups that Tally shows as used up or that can't sign in, and takes an API key only after every subscription. A refused account keeps its place in the pin's order only if Tally shows it as used up or signed out; otherwise it leaves the pin. A thread that moves to the default account keeps its unused backups, and is then pinned to that account. If the default is an API key, the thread only follows it and keeps no backups.
+- **When a request fails** because the account was removed, can't sign in or is out of usage: the plugin moves the thread to a better account of its pin that has usage again, else to its next backup, else to the default account, and retries the request. A delegate whose own pin has no backup goes to its parent thread's pin instead. It skips backups that Tally shows as used up or that can't sign in, and takes an API key only after every subscription. A refused account keeps its place in the pin's order only if Tally shows it as used up or signed out; otherwise it leaves the pin. A thread that moves to the default account keeps its unused backups, and is then pinned to that account. If the default is an API key, the thread only follows it and keeps no backups.
 
 Once a used-up account that the thread left has usage again, the Tally server moves the thread back to it.
 
 - Both accounts must sign in the same way: subscription to subscription, or API key to API key. Anthropic is the exception when `opencode-claude-auth` is installed, which sends each request in the format its account needs.
 - While the default Anthropic account is a subscription, OpenCode shows no cost for any Claude thread, including one billed to an API key.
-- Providers that sign requests instead of sending a token, such as Amazon Bedrock, can't be switched. The thread falls back to the default account with a notice.
+- Providers that sign requests instead of sending a token, such as Amazon Bedrock, can't be switched. The thread falls back to the default account.
 - The model list and model settings still come from the default account.
 - Only a thread's own model requests are switched. Image and video generation use the default account.
 - Prompt caches belong to an account, so the first request after a switch re-reads the whole thread uncached.
+
+## When every account is out
+
+These cover every account a thread may use: its pin and backups, the default account, and the failover list if failover is on. API keys and paid extra usage don't count as usage left.
+
+- **Nearly out:** when each one is at the failover threshold or below, the agent is told once per outage to finish its step, save its work, say so in one sentence and keep working. The message says when usage is back and also appears in OpenCode's transcript. Subagents don't get it. A thread whose account has extra usage or credits doesn't either, because it can go on; `overage-guard` asks about that one.
+- **Out:** a refused request waits instead of failing, so the thread and its subagents stay where they are. OpenCode and T3 Code show it as retrying. Within 15 seconds of the thread's account having usage again, through a reset, a switch or a new sign-in, the request goes out again after a pause of 5 to 15 seconds. At its next step the agent reads how long it waited.
+
+A thread that had finished, was stopped or asks a question isn't waiting, so nothing starts it. If OpenCode restarts, it continues the interrupted thread itself, and the request waits again.
+
+A thread stays that responsive for nearly two hours. After that it sleeps until the first reset Tally knows of, and no longer notices usage that comes back sooner; stop it and send a message to go on. The limit comes from OpenCode, which sends a request again at most ten times a step, and from T3 Code, which stops a turn that shows no sign of life for 15 minutes after a retry.
+
+A refusal Tally can't confirm as an account out of usage fails as before.
 
 ## How it works
 
