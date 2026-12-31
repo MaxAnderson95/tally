@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"maps"
 	"reflect"
 	"slices"
 	"sync"
@@ -30,9 +31,6 @@ const (
 	identityInterval = time.Hour
 	// refreshFloor limits how often a requested refresh reaches a provider.
 	refreshFloor = 15 * time.Second
-	// rejectedInterval is how often a refused key is tried again. A token with an
-	// expiry is replaced by OpenCode instead.
-	rejectedInterval = time.Hour
 )
 
 var backoff = []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 15 * time.Minute}
@@ -66,10 +64,12 @@ type Collector struct {
 	changes     signal.Signal
 }
 
-// savedState is what survives a restart. It holds no credentials; Rejected is
-// a hash used to notice that a refused token has been replaced.
+// savedState is what survives a restart. It holds no credentials.
 type savedState struct {
+	// Identities also keeps the ones of removed logins, so that Current can tell
+	// which login replaced them.
 	Identities map[string]identity `json:"identities"` // by OpenCode credential ID
+	Logins     map[string]evidence `json:"logins"`     // by OpenCode credential ID
 	Readings   map[string]reading  `json:"readings"`   // by subscription ID
 }
 
@@ -88,7 +88,6 @@ type reading struct {
 	CooldownAt time.Time  `json:"cooldownAt"`
 	Failures   int        `json:"failures"`
 	Error      *api.Fault `json:"error"`
-	Rejected   []string   `json:"rejected"`
 }
 
 func New(cfg Config) *Collector {
@@ -165,7 +164,11 @@ func (c *Collector) Reload(ctx context.Context) {
 type Login struct {
 	opencode.Credential
 	SubscriptionID string
+	SignedOut      bool // the provider refuses its token
 }
+
+// Usable reports whether the provider should accept the login's token now.
+func (l Login) Usable(now time.Time) bool { return !l.SignedOut && l.Credential.Usable(now) }
 
 func (c *Collector) Logins() []Login {
 	c.mu.Lock()
@@ -173,7 +176,7 @@ func (c *Collector) Logins() []Login {
 	logins := make([]Login, 0, len(c.credentials))
 	for _, cred := range c.credentials {
 		id, _ := c.subscription(cred)
-		logins = append(logins, Login{cred, id})
+		logins = append(logins, Login{cred, id, c.evidence(cred).signedOut()})
 	}
 	return logins
 }
@@ -187,6 +190,7 @@ func (c *Collector) Observe(loginID string, windows []api.ObservedWindow) bool {
 		c.mu.Unlock()
 		return false
 	}
+	c.accepted(c.credentials[i])
 	id, _ := c.subscription(c.credentials[i])
 	r := c.saved.Readings[id]
 	if r.Usage != nil {
@@ -236,11 +240,10 @@ func (c *Collector) readLogins(ctx context.Context) {
 	}
 	c.credentials = credentials
 	c.openCode = api.OpenCode{ReadAt: &now}
-	for id := range c.saved.Identities {
-		if !slices.ContainsFunc(credentials, func(cred opencode.Credential) bool { return cred.ID == id }) {
-			delete(c.saved.Identities, id)
-		}
+	removed := func(id string) bool {
+		return !slices.ContainsFunc(credentials, func(cred opencode.Credential) bool { return cred.ID == id })
 	}
+	maps.DeleteFunc(c.saved.Logins, func(id string, _ evidence) bool { return removed(id) })
 	current := map[string]bool{}
 	for _, cred := range credentials {
 		if id, _ := c.subscription(cred); id != "" {
@@ -315,14 +318,10 @@ func (c *Collector) readUsage(ctx context.Context, requested bool) (attempted bo
 	var wait sync.WaitGroup
 	for id, credentials := range groups {
 		r := readings[id]
-		refused := func(cred opencode.Credential) bool {
-			again := cred.ExpiresAt.IsZero() && (requested || !now.Before(r.NextAt))
-			return !again && slices.Contains(r.Rejected, digest(cred.Secret))
-		}
-		cred, fault := choose(credentials, refused, now)
-		if fault != nil {
+		cred, fault := c.choose(credentials, requested, now)
+		if cred == nil {
 			// The provider's own rejection message is more specific than this one.
-			if r.Error == nil || r.Error.Code != fault.Code {
+			if fault != nil && (r.Error == nil || r.Error.Code != fault.Code) {
 				r.Error = fault
 				c.store(id, r)
 				attempted = true
@@ -340,7 +339,7 @@ func (c *Collector) readUsage(ctx context.Context, requested bool) (attempted bo
 		case now.Before(r.NextAt):
 			continue
 		}
-		if !requested && r.Error == nil && c.cfg.PeerObserved != nil {
+		if !requested && r.Error == nil && c.cfg.PeerObserved != nil && !c.unverified(*cred, now) {
 			// The extra seconds keep the other machine ahead, so its next reading
 			// arrives before this one is due.
 			if next := c.cfg.PeerObserved(id).Add(usageInterval + 15*time.Second); next.After(now) {
@@ -350,21 +349,58 @@ func (c *Collector) readUsage(ctx context.Context, requested bool) (attempted bo
 			}
 		}
 		attempted = true
-		wait.Go(func() {
-			r.StartedAt = now
-			result, err := c.cfg.Provider.Read(ctx, cred)
-			if ctx.Err() != nil {
-				return
-			}
-			r.finish(result, err, cred, c.cfg.Now())
-			if err != nil {
-				c.cfg.Log.Warn("usage read failed", "login", cred.Label, "integration", cred.Integration, "error", err)
-			}
-			c.store(id, r)
-		})
+		wait.Go(func() { c.read(ctx, id, r, *cred, credentials) })
 	}
 	wait.Wait()
 	return attempted
+}
+
+// read asks for a subscription's usage with one of its logins on this machine,
+// and with the next one when the provider refuses that. It reports whether the
+// provider refused the last one it asked with.
+func (c *Collector) read(ctx context.Context, id string, r reading, cred opencode.Credential, credentials []opencode.Credential) (refused bool) {
+	r.StartedAt = c.cfg.Now()
+	for {
+		result, err := c.cfg.Provider.Read(ctx, cred)
+		if ctx.Err() != nil {
+			return false
+		}
+		now := c.cfg.Now()
+		if err != nil {
+			c.cfg.Log.Warn("usage read failed", "login", cred.Label, "integration", cred.Integration, "error", err)
+		}
+		var failure *provider.Error
+		if refused = errors.As(err, &failure) && failure.Rejected; !refused {
+			if err == nil {
+				c.mu.Lock()
+				c.accepted(cred)
+				c.mu.Unlock()
+			}
+			r.finish(result, err, now)
+			break
+		}
+		if renewalDue(cred, now) {
+			// It has run out by the provider's clock, which says nothing about the login.
+			r.Error, r.CooldownAt = expired, now.Add(confirmInterval)
+			break
+		}
+		c.mu.Lock()
+		c.refused(cred)
+		signedOut := c.evidence(cred).signedOut()
+		c.mu.Unlock()
+		next, _ := c.choose(credentials, false, now)
+		if next == nil {
+			// One refusal is not shown yet: the next request decides.
+			r.NextAt = now.Add(confirmInterval)
+			if signedOut {
+				r.Error = &failure.Fault
+			}
+			break
+		}
+		cred = *next
+	}
+	c.store(id, r)
+	return refused
 }
 
 var (
@@ -372,29 +408,43 @@ var (
 	rejected = &api.Fault{Code: "credentials_rejected", Message: "The provider rejected this account's token. Sign in again in OpenCode."}
 )
 
-// choose picks the credential to read with, preferring the active one.
-func choose(credentials []opencode.Credential, refused func(opencode.Credential) bool, now time.Time) (opencode.Credential, *api.Fault) {
-	fault := expired
-	var best *opencode.Credential
+// choose picks the login to read a subscription with: one this machine has not
+// verified for a while, then the active one. Without one it may ask with now,
+// it returns why, or nil when a refusal still has to be confirmed.
+func (c *Collector) choose(credentials []opencode.Credential, requested bool, now time.Time) (best *opencode.Credential, fault *api.Fault) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rank := func(cred opencode.Credential) int {
+		switch {
+		case c.evidence(cred).unverified(now):
+			return 2
+		case cred.Active:
+			return 1
+		}
+		return 0
+	}
 	for i, cred := range credentials {
-		if !cred.Usable(now) {
-			continue
-		}
-		if refused(cred) {
+		known := c.evidence(cred)
+		switch {
+		case known.signedOut():
 			fault = rejected
-			continue
+		case !cred.Usable(now) && fault == nil:
+			fault = expired
 		}
-		if best == nil || cred.Active {
+		if cred.Usable(now) && (requested || known.mayAsk(now)) && (best == nil || rank(cred) > rank(*best)) {
 			best = &credentials[i]
 		}
 	}
-	if best == nil {
-		return opencode.Credential{}, fault
-	}
-	return *best, nil
+	return best, fault
 }
 
-func (r *reading) finish(result provider.Result, err error, cred opencode.Credential, now time.Time) {
+func (c *Collector) unverified(cred opencode.Credential, now time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.evidence(cred).unverified(now)
+}
+
+func (r *reading) finish(result provider.Result, err error, now time.Time) {
 	if err == nil {
 		for i := range result.Usage.Windows {
 			result.Usage.Windows[i].ObservedAt = &now
@@ -403,7 +453,7 @@ func (r *reading) finish(result provider.Result, err error, cred opencode.Creden
 		if result.Plan != nil {
 			r.Plan = result.Plan
 		}
-		r.Failures, r.CooldownAt, r.Rejected = 0, time.Time{}, nil
+		r.Failures, r.CooldownAt = 0, time.Time{}
 		r.NextAt = now.Add(usageInterval)
 		// Read again as soon as a window resets instead of up to two minutes later.
 		for _, w := range result.Usage.Windows {
@@ -417,14 +467,6 @@ func (r *reading) finish(result provider.Result, err error, cred opencode.Creden
 	var failure *provider.Error
 	if errors.As(err, &failure) {
 		r.Error = &failure.Fault
-		if failure.Rejected {
-			if secret := digest(cred.Secret); !slices.Contains(r.Rejected, secret) {
-				r.Rejected = append(r.Rejected, secret)
-				r.Rejected = r.Rejected[max(0, len(r.Rejected)-8):]
-			}
-			r.NextAt = now.Add(rejectedInterval)
-			return
-		}
 	}
 	r.NextAt = now.Add(backoff[min(r.Failures, len(backoff)-1)])
 	r.Failures++
@@ -476,6 +518,25 @@ func (c *Collector) subscription(cred opencode.Credential) (id string, identifie
 	return "sub_local_" + digest(c.cfg.Machine.ID + cred.ID)[:24], false
 }
 
+// Current returns the login that a login ID stands for now. A new sign-in can
+// give an account a new ID and remove the old one, so an ID that OpenCode no
+// longer holds stands for the newest login to the same account. Without one, the
+// ID stays as it is.
+func (c *Collector) Current(loginID string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	key, current := c.saved.Identities[loginID].Key, loginID
+	for _, cred := range c.credentials {
+		switch {
+		case cred.ID == loginID:
+			return loginID
+		case key != "" && c.saved.Identities[cred.ID].Key == key:
+			current = cred.ID
+		}
+	}
+	return current
+}
+
 func (c *Collector) build(now time.Time) api.State {
 	machine := c.cfg.Machine
 	machine.OpenCode = c.openCode
@@ -485,7 +546,7 @@ func (c *Collector) build(now time.Time) api.State {
 	for _, cred := range c.credentials {
 		id, identified := c.subscription(cred)
 		machine.Logins = append(machine.Logins, api.Login{ID: cred.ID, SubscriptionID: id, Integration: cred.Integration,
-			Label: cred.Label, Active: cred.Active, NeedsSignIn: cred.Secret == ""})
+			Label: cred.Label, Active: cred.Active, NeedsSignIn: cred.Secret == "" || c.evidence(cred).signedOut()})
 		if _, seen := index[id]; seen {
 			continue
 		}
@@ -498,7 +559,7 @@ func (c *Collector) build(now time.Time) api.State {
 				s.Plan = plan
 			}
 			s.Reading = api.Reading{ObservedAt: r.ObservedAt, Error: r.Error}
-			if !r.NextAt.IsZero() && len(r.Rejected) == 0 {
+			if !r.NextAt.IsZero() && (r.Error == nil || r.Error.Code != rejected.Code) {
 				s.Reading.NextAttemptAt = &r.NextAt
 			}
 			s.Usage = r.Usage

@@ -148,6 +148,16 @@ func TestReadingsSurviveFailureAndRestart(t *testing.T) {
 	}
 }
 
+// step collects as Run does, some time after the last collection.
+func (w *world) step(c *collector.Collector, after time.Duration) api.State {
+	w.t.Helper()
+	w.now = w.now.Add(after)
+	ctx, stop := context.WithTimeout(w.t.Context(), 50*time.Millisecond)
+	defer stop()
+	c.Run(ctx) // collects once at the start
+	return c.Snapshot()
+}
+
 func TestRejectedTokenWaitsForANewOne(t *testing.T) {
 	w := newWorld(t)
 	w.key("c1", "One", true, "old")
@@ -158,26 +168,145 @@ func TestRejectedTokenWaitsForANewOne(t *testing.T) {
 		return 200, `{"usage":{"rolling":{"percent":1}}}`
 	})
 	c := collector.New(w.config)
-	sent := func(want int) {
+	check := func(after time.Duration, sent int, signedOut bool) {
 		t.Helper()
-		ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
-		defer stop()
-		c.Run(ctx) // collects once at the start
-		if n := w.providers.Count(goUsage); n != want {
-			t.Errorf("a rejected key was sent %d times, want %d", n, want)
+		state := w.step(c, after)
+		if n := w.providers.Count(goUsage); n != sent {
+			t.Errorf("a rejected key was sent %d times, want %d", n, sent)
+		}
+		if got := state.Machines[0].Logins[0].NeedsSignIn; got != signedOut {
+			t.Errorf("needs sign-in = %t after %d refusals", got, sent)
+		}
+		if fault := state.Subscriptions[0].Reading.Error; signedOut != (fault != nil && fault.Code == "credentials_rejected" && strings.Contains(fault.Message, "API key")) {
+			t.Errorf("error = %+v after %d refusals", fault, sent)
 		}
 	}
-	state := w.refresh(c)
-	w.now = w.now.Add(59 * time.Minute)
-	sent(1)
-	w.now = w.now.Add(time.Minute)
-	sent(2)
-	if fault := state.Subscriptions[0].Reading.Error; fault == nil || fault.Code != "credentials_rejected" || !strings.Contains(fault.Message, "API key") {
-		t.Errorf("error = %+v", fault)
-	}
+	// One refusal can be a fault of the provider's, so a second one decides.
+	check(0, 1, false)
+	check(59*time.Second, 1, false)
+	check(time.Second, 2, true)
+	check(14*time.Minute, 2, true)
+	c = collector.New(w.config)
+	check(0, 2, true)
+	check(time.Minute, 3, true)
+
 	w.db.Exec(`UPDATE credential SET value = '{"type":"key","key":"new"}'`)
+	state := w.step(c, 5*time.Second)
+	if state.Machines[0].Logins[0].NeedsSignIn {
+		t.Error("still needs a sign-in with a new key")
+	}
 	if sub := w.refresh(c).Subscriptions[0]; sub.Reading.Error != nil || sub.Usage == nil {
 		t.Errorf("after signing in again: %+v", sub)
+	}
+}
+
+func TestOnlyALastingRefusalMeansSignedOut(t *testing.T) {
+	w := newWorld(t)
+	w.key("c1", "One", true, "k1")
+	status := 200
+	w.providers.Handle(goUsage, func(*http.Request) (int, string) { return status, `{"usage":{"rolling":{"percent":1}}}` })
+	c := collector.New(w.config)
+	for _, answer := range []int{200, 401, 200, 401, 503, 429, 500, 403, 503, 200} {
+		status = answer
+		if state := w.step(c, 20*time.Minute); state.Machines[0].Logins[0].NeedsSignIn {
+			t.Errorf("signed out after an answer of %d", answer)
+		}
+	}
+	// A model's answer proves that the token works, as a usage reading does.
+	status = 401
+	w.step(c, 20*time.Minute)
+	c.Observe("c1", nil)
+	if state := w.step(c, 20*time.Minute); state.Machines[0].Logins[0].NeedsSignIn {
+		t.Error("signed out although a model answered between two refusals")
+	}
+}
+
+func TestEachLoginIsJudgedByItsOwnRequests(t *testing.T) {
+	w := newWorld(t)
+	refused := map[string]bool{}
+	w.providers.Respond("api.anthropic.com/api/oauth/profile", `{"account":{"uuid":"a"},"organization":{"uuid":"o"}}`)
+	const usage = "api.anthropic.com/api/oauth/usage"
+	w.providers.Handle(usage, func(r *http.Request) (int, string) {
+		if refused[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")] {
+			return 401, ""
+		}
+		return 200, `{"five_hour":{"utilization":10,"resets_at":null}}`
+	})
+	oauth := func(id string, active bool) {
+		w.db.Add(id, "anthropic", id, active, map[string]any{"type": "oauth", "access": id, "refresh": "r", "expires": 0})
+	}
+	oauth("c1", true)
+	// Another machine reads the account the whole time, which says nothing about this login.
+	w.config.PeerObserved = func(string) time.Time { return w.now }
+	c := collector.New(w.config)
+	w.step(c, 0)
+	w.step(c, 9*time.Minute)
+	if n := w.providers.Count(usage); n != 1 {
+		t.Errorf("read %d times while another machine did, want 1", n)
+	}
+	refused["c1"] = true
+	for range 5 {
+		w.step(c, time.Minute)
+	}
+	if state := c.Snapshot(); !state.Machines[0].Logins[0].NeedsSignIn {
+		t.Error("a dead login looks fine because another machine's works")
+	}
+
+	// A second login to the same account keeps the reading current.
+	oauth("c2", false)
+	for range 5 {
+		w.step(c, time.Minute)
+	}
+	state := c.Snapshot()
+	if logins := state.Machines[0].Logins; !logins[0].NeedsSignIn || logins[1].NeedsSignIn {
+		t.Errorf("logins = %+v", logins)
+	}
+	if reading := state.Subscriptions[0].Reading; len(state.Subscriptions) != 1 || reading.Error != nil {
+		t.Errorf("reading = %+v", reading)
+	}
+}
+
+func TestARefusedRenewalMeansSignedOut(t *testing.T) {
+	w := newWorld(t)
+	w.providers.Respond("api.anthropic.com/api/oauth/usage", `{"five_hour":{"utilization":10,"resets_at":null}}`)
+	value := func(token string, expires time.Duration) map[string]any {
+		return map[string]any{"type": "oauth", "access": token, "refresh": "r", "expires": w.now.Add(expires).UnixMilli()}
+	}
+	w.db.Add("c1", "anthropic", "Work", true, value("t1", 8*time.Hour))
+	c := collector.New(w.config)
+	report := func(want bool) {
+		t.Helper()
+		if !c.RenewalRefused(t.Context(), "c1") {
+			t.Error("the login is unknown")
+		}
+		if got := c.Snapshot().Machines[0].Logins[0].NeedsSignIn; got != want {
+			t.Errorf("needs sign-in = %t, want %t", got, want)
+		}
+	}
+	report(false) // about an older token, because this one is fresh
+	// This machine's clock is slow, so the token runs out before it should.
+	w.now = w.now.Add(8*time.Hour - 5*time.Minute)
+	w.providers.Handle("api.anthropic.com/api/oauth/usage", func(*http.Request) (int, string) { return 401, "" })
+	for range 4 {
+		if w.step(c, time.Minute).Machines[0].Logins[0].NeedsSignIn {
+			t.Fatal("a token that ran out counts as signed out")
+		}
+	}
+	report(true)
+	if c = collector.New(w.config); !w.step(c, time.Hour).Machines[0].Logins[0].NeedsSignIn {
+		t.Error("a restart forgot that the login is signed out")
+	}
+	if c.Works(t.Context(), "c1") {
+		t.Error("a signed-out login works")
+	}
+
+	w.db.Exec("DELETE FROM credential")
+	w.db.Add("c1", "anthropic", "Work", true, value("t2", 8*time.Hour))
+	if w.step(c, 5*time.Second).Machines[0].Logins[0].NeedsSignIn {
+		t.Error("still signed out after a new sign-in")
+	}
+	if c.RenewalRefused(t.Context(), "gone") {
+		t.Error("an unknown login was accepted")
 	}
 }
 

@@ -113,7 +113,10 @@ public struct Login: Decodable, Identifiable, Equatable, Sendable {
     public let integration: Integration
     public let label: String
     public let active: Bool
+    /// Whether its machine holds no token for it, or the provider refuses the one it has.
     public let needsSignIn: Bool
+    /// What a person must do, and on which machine, when it needs a sign-in or will need one within days.
+    public let notice: String?
 }
 
 /// A thread that uses one login whichever is active, on its machine.

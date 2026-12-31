@@ -187,7 +187,11 @@ struct Note: View {
     var color = Theme.secondary
     var face = Theme.small
     init(_ text: String, _ color: Color = Theme.secondary, face: Theme.Face = Theme.small) { (self.text, self.color, self.face) = (text, color, face) }
-    var body: some View { Text(text).face(face, color).lineSpacing(1).fixedSize(horizontal: false, vertical: true) }
+    var body: some View { Text(unbroken).face(face, color).lineSpacing(1).fixedSize(horizontal: false, vertical: true) }
+    /// Word joiners keep a command such as /claude-login on one line.
+    private var unbroken: String {
+        text.replacing(/\ \/[a-z-]+/) { $0.output.replacing("/", with: "/\u{2060}").replacing("-", with: "-\u{2060}") }
+    }
 }
 
 /// Something that needs attention, on a tint of its own color.

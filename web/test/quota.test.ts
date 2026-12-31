@@ -53,7 +53,7 @@ test("nothing counts as current without a connection, except keys, which have no
   expect(old(state).subscriptions.map((s) => issue(s))).toEqual(["Stale reading", undefined]);
   const stale = old(state).subscriptions[0];
   expect(issue(stale, undefined, true)).toBeUndefined();
-  expect(issue(stale, { needsSignIn: true } as Login, true)).toBe("Sign in to OpenCode");
+  expect(issue(stale, { needsSignIn: true } as Login, true)).toBe("Signed out");
   stale.reading.error = { code: "failed", message: "Read failed" };
   expect(issue(stale, undefined, true)).toBe("Reading failed");
   expect(state.subscriptions.map((s) => issue(s))).toEqual([undefined, undefined]);

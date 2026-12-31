@@ -38,7 +38,10 @@ export type Login = {
   integration: Integration
   label: string
   active: boolean
+  /** This machine holds no token for the login, or the provider refuses the one it has. */
   needsSignIn: boolean
+  /** What a person must do, and on which machine, when the login needs a sign-in or will need one within days. */
+  notice: string | null
 }
 
 export type ThreadPin = {

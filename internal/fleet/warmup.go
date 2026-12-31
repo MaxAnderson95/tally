@@ -208,6 +208,9 @@ func (f *Fleet) sendWarmup(ctx context.Context, id string) {
 	}
 	if err != nil {
 		w.Message = "Waiting for OpenCode to refresh this account's token"
+		if login.SignedOut {
+			w.Message = "Waiting for a new sign-in to this account"
+		}
 		return
 	}
 	now := f.cfg.Now().UTC()

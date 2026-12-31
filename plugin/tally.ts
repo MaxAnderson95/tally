@@ -37,6 +37,8 @@ export interface Tally {
   unpinThread(machineID: string, threadID: string, integration: string): Promise<void>
   /** Reports usage seen in a provider's response. Never rejects. */
   observe(loginID: string, windows: ObservedWindow[]): Promise<void>
+  /** Reports that a provider refused to renew a login's token. Never rejects. */
+  renewalRefused(loginID: string): Promise<void>
 }
 
 // A refresh waits for every provider.
@@ -84,6 +86,14 @@ export function createTally(env: Record<string, string | undefined> = process.en
   const pinPath = (...[machine, thread, integration]: [string, string, string]) =>
     `/machines/${encodeURIComponent(machine)}/threads/${encodeURIComponent(thread)}/pins/${encodeURIComponent(integration)}`
   let machineID: string | undefined
+  const report = async (observation: Schemas["Observation"]) => {
+    try {
+      machineID ??= (await state()).machineId
+      await request("POST", `/machines/${encodeURIComponent(machineID)}/observations`, observation)
+    } catch {
+      machineID = undefined
+    }
+  }
 
   return {
     state,
@@ -98,14 +108,8 @@ export function createTally(env: Record<string, string | undefined> = process.en
     async unpinThread(machineID, threadID, integration) {
       await request("DELETE", pinPath(machineID, threadID, integration))
     },
-    async observe(loginID, windows) {
-      try {
-        machineID ??= (await state()).machineId
-        await request("POST", `/machines/${encodeURIComponent(machineID)}/observations`, { loginId: loginID, windows })
-      } catch {
-        machineID = undefined
-      }
-    },
+    observe: (loginID, windows) => report({ loginId: loginID, windows }),
+    renewalRefused: (loginID) => report({ loginId: loginID, windows: [], renewalRefused: true }),
   }
 }
 

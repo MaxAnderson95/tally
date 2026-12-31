@@ -11,13 +11,15 @@ Tally shows what is left of the AI subscriptions Max uses in OpenCode on every m
 **Login**: A Subscription's stored credential on one Machine, with the name it has in OpenCode there. Environment-only credentials are not Logins.
 _Avoid_: credential, connection
 
+**Signed out**: What a Login is when its provider refuses its token on that Machine, or OpenCode holds none. It says nothing about other Machines' Logins to the same Subscription. Only a new sign-in ends it.
+
 **Active Login**: The Login that OpenCode uses by default for a provider on one Machine.
 
 **Thread pin**: A choice of Login for one OpenCode thread, which overrides the Active Login. Its subagents and Delegates use it too. Distinct from **Pin**.
 
 **Delegate**: A T3 Code thread that another thread started as its subagent. OpenCode sees it as an unrelated thread, so it can also have its own Thread pin.
 
-**Backup**: A Login that a pinned thread moves to when its Subscription is nearly used up. A Thread pin can name several, best first. The thread returns to a better Login of its pin after a reset.
+**Backup**: A Login that a pinned thread moves to when its Subscription is nearly used up or its own Login is signed out. A Thread pin can name several, best first. The thread returns to a better Login of its pin after a reset.
 
 **Pin**: A Subscription shown in the Mac menu bar with its remaining percentages. It controls nothing else.
 
@@ -25,7 +27,7 @@ _Avoid_: credential, connection
 
 **Client**: An app, browser or server with its own token, made by pairing with a code.
 
-**Failover**: Changing a Machine's Active Login automatically when its Subscription is nearly used up, and back to a better listed one after a reset.
+**Failover**: Changing a Machine's Active Login automatically when its Subscription is nearly used up or it is signed out, and back to a better listed one after a reset or a new sign-in.
 _Avoid_: load balancing
 
 **Quota window**: A provider-defined usage allowance over a period, with its own remaining percentage and reset time.

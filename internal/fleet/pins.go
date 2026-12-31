@@ -61,12 +61,13 @@ func pinnable(state api.State, l, active api.Login) bool {
 }
 
 // movePinnedThreads keeps every thread, idle ones included, on the first account
-// in its pin's order that has allowance. A thread leaves a used-up account for
-// a backup, and returns to a better one that has allowance again. When none can
-// take over, it stays where the provider refuses it, but leaves an account that
-// would bill beyond its plan to follow the active one until its pin has
-// allowance again. The plugin's guard is what stops a thread that has nowhere
-// to go.
+// in its pin's order that is signed in and has allowance. A thread leaves a
+// used-up or signed-out account for a backup, and returns to a better one that
+// works again. When none can take over, it stays on a used-up account, where the
+// provider refuses it, but leaves one that is signed out or would bill beyond its
+// plan to follow the active account until its pin works again. The plugin's guard
+// is what stops a thread that has nowhere to go. An account that got a new login
+// keeps its place in every pin.
 func (f *Fleet) movePinnedThreads(ctx context.Context) {
 	if !f.logins.Ready() {
 		return
@@ -85,9 +86,40 @@ func (f *Fleet) movePinnedThreads(ctx context.Context) {
 		if pin.Archived || f.cfg.Now().Sub(f.unmoved[pin.SessionID]) < failoverPause {
 			continue
 		}
-		next, from, to := nextPin(state, pin, thresholds[pin.Integration])
-		if to == "" {
+		followed := pin
+		followed.LoginID = f.logins.Current(pin.LoginID)
+		isPinned := func(id string) bool { return id == followed.LoginID }
+		followed.PreferredLoginIDs = slices.DeleteFunc(f.currentLogins(pin.PreferredLoginIDs), isPinned)
+		followed.BackupLoginIDs = slices.DeleteFunc(f.currentLogins(pin.BackupLoginIDs), isPinned)
+		next, from, to := nextPin(state, followed, thresholds[pin.Integration])
+		isReplaced := followed.LoginID != pin.LoginID
+		doubted := false
+		for asked := ""; to != "" || isReplaced; {
+			uses := next.LoginID
+			if uses == "" {
+				active, _, _ := activeIn(state, state.Machines[0].Logins, pin.Integration)
+				uses = active.ID
+			}
+			if uses == asked {
+				break
+			}
+			asked = uses
+			works := f.logins.Works(ctx, uses)
+			state = f.Snapshot()
+			if doubted = !works && !needsSignIn(state, uses); doubted {
+				break
+			}
+			next, from, to = nextPin(state, followed, thresholds[pin.Integration])
+		}
+		if doubted || to == "" && isReplaced && needsSignIn(state, followed.LoginID) {
+			f.unmoved[pin.SessionID] = f.cfg.Now() // by the next try, the refusal is confirmed or gone
 			continue
+		}
+		if to == "" {
+			if !isReplaced && slices.Equal(followed.PreferredLoginIDs, pin.PreferredLoginIDs) && slices.Equal(followed.BackupLoginIDs, pin.BackupLoginIDs) {
+				continue
+			}
+			from, to = "a login that a new sign-in replaced", "its new login"
 		}
 		f.pinning.Lock()
 		err := opencode.SetThreadPin(ctx, f.cfg.Service, next, &pin)
@@ -128,12 +160,12 @@ func nextPin(state api.State, pin api.ThreadPin, threshold float64) (next api.Th
 		better = order // a key bills for every token, so any subscription is better
 	}
 	l, found := target(state, usable, current, better, threshold+returnMargin, api.KindSubscription)
-	if !found && usedUp(s, threshold) != "" {
+	if !found && (current.NeedsSignIn || usedUp(s, threshold) != "") {
 		l, found = target(state, usable, current, pin.BackupLoginIDs, threshold, api.KindSubscription)
 		if !found {
 			l, found = target(state, usable, current, order, threshold, api.KindAPIKey)
 		}
-		if !found && billsBeyondPlan(s) {
+		if !found && (current.NeedsSignIn || billsBeyondPlan(s)) {
 			if _, ok := target(state, usable, current, []string{active.ID}, threshold, ""); ok {
 				pin.LoginID, pin.PreferredLoginIDs, pin.BackupLoginIDs = "", order, nil
 				return pin, current.Label, activeAccount

@@ -172,7 +172,7 @@ private struct Rule: View {
         if needsSignIn || rule?.problem != nil {
             let hasNoTarget = rule?.problem?.code.rawValue == "failover_no_target"
             VStack(alignment: .trailing, spacing: 1) {
-                Label(needsSignIn ? "Sign in" : hasNoTarget ? "No backup ready" : "Switch failed", systemImage: Theme.Symbol.alert).face(Theme.smallStrong, Theme.warning)
+                Label(needsSignIn ? "Signed out" : hasNoTarget ? "No backup ready" : "Switch failed", systemImage: Theme.Symbol.alert).face(Theme.smallStrong, Theme.warning)
                 if !needsSignIn, !hasNoTarget { Text(state.failoverSummary(integration, on: machine)).face(Theme.small, Theme.secondary) }
             }
         } else if isUnsaved {
@@ -188,7 +188,7 @@ private struct Rule: View {
         let isLocked = session.isLocked || machine.isOffline || machine.openCode.error != nil
         return VStack(alignment: .leading, spacing: 10) {
             if let problem = rule?.problem { Advice(problem.message) }
-            if let active, active.needsSignIn { Advice("Sign in to \(active.label) in OpenCode.") }
+            if let active, let notice = active.notice { Advice(notice, active.needsSignIn ? Theme.warning : Theme.risk) }
             if let last = rule?.last { history(last) }
             SettingRow("Automatic failover") { Switch("Automatic failover", isOn: draft.isOn) }
             Hairline()
@@ -206,7 +206,7 @@ private struct Rule: View {
             }
             if !value.order.isEmpty {
                 OrderedLogins(order: draft.order, name: name) { id in
-                    isKey(id) ? "Per token" : logins.first { $0.id == id }?.needsSignIn == true ? "Sign in required" : nil
+                    isKey(id) ? "Per token" : logins.first { $0.id == id }?.needsSignIn == true ? "Signed out" : nil
                 }
             }
             let rest = logins.filter { !value.order.contains($0.id) }

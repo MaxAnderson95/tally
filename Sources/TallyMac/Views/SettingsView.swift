@@ -151,16 +151,16 @@ private struct GeneralPane: View {
                 row {
                     let alerts = session.notifications
                     let blocked = alerts.isOn && alerts.isBlocked
-                    SettingRow("Failover notifications", note: blocked
+                    SettingRow("Notifications", note: blocked
                         ? "Allow notifications for Tally in System Settings."
-                        : alerts.problem ?? "Notify me when Tally switches accounts automatically on any machine.") {
+                        : alerts.problem ?? "Notify me when Tally switches accounts automatically, and when an account needs a new sign-in, on any machine.") {
                         HStack(spacing: 10) {
                             if blocked {
                                 Button("Open System Settings") {
                                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!)
                                 }.buttonStyle(.tally)
                             }
-                            Switch("Failover notifications", isOn: .command(alerts.isOn) { enabled in Task { await alerts.set(enabled) } })
+                            Switch("Notifications", isOn: .command(alerts.isOn) { enabled in Task { await alerts.set(enabled) } })
                                 .disabled(alerts.isRequesting)
                         }
                     }

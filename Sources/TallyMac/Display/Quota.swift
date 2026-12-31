@@ -69,7 +69,7 @@ struct Quota: Equatable {
 
 /// Why a reading cannot be trusted, in the words of a row.
 enum Issue: String {
-    case signedOut = "Sign in to OpenCode", failed = "Reading failed", stale = "Stale reading"
+    case signedOut = "Signed out", failed = "Reading failed", stale = "Stale reading"
 
     /// Whether a person may have to do something. An old reading only waits for the next one.
     var needsAttention: Bool { self != .stale }

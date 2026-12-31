@@ -78,6 +78,8 @@ describe("tally client", () => {
       path: "/api/v2/machines/machine_mac/observations",
       body: { loginId: "mac_work", windows },
     })
+    await tally.renewalRefused("mac_work")
+    expect(calls.at(-1)?.body).toEqual({ loginId: "mac_work", windows: [], renewalRefused: true })
     await offline().observe("mac_work", windows)
   })
 })
@@ -306,7 +308,11 @@ describe("display", () => {
     state.subscriptions[0].usage!.credits = { balance: "5.00", unlimited: false }
     expect(pinsText(state, mac, [pin], NOW)).toContain("NEEDS ATTENTION: low; 3% left for Opus")
     mac.logins[0].needsSignIn = true
-    expect(pinsText(state, mac, [pin], NOW)).toContain("NEEDS ATTENTION: needs sign-in")
+    const notice = "Work is signed out on mac. Run /claude-login in OpenCode there."
+    mac.logins[0].notice = notice
+    expect(pinsText(state, mac, [pin], NOW)).toContain(`NEEDS ATTENTION: ${notice}`)
+    expect(statusText(state, NOW)).toStartWith(`Needs attention:\n- ${notice}\n\nAccounts:`)
+    expect(usageLine(state, "anthropic", undefined, NOW)).toBe("Work · needs sign-in")
   })
 
   test("follows a login whose subscription was merged into another", () => {

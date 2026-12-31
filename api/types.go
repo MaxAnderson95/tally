@@ -112,8 +112,12 @@ type Login struct {
 	Integration    string `json:"integration"`
 	Label          string `json:"label"`
 	Active         bool   `json:"active"`
-	// NeedsSignIn means OpenCode holds no usable token for this login.
+	// NeedsSignIn means this machine holds no token for the login, or the
+	// provider refuses the one it has. Other machines' logins do not count.
 	NeedsSignIn bool `json:"needsSignIn"`
+	// Notice says what a person must do, and where, when the login needs a
+	// sign-in or will need one within days.
+	Notice *string `json:"notice"`
 }
 
 type Kind string
@@ -379,11 +383,13 @@ type SubscriptionUpdate struct {
 	SameAs *string `json:"sameAs,omitempty"`
 }
 
-// Observation is usage a client saw in a provider's response headers. It
-// updates windows Tally already knows.
+// Observation is what a client saw a provider say about a login: usage in its
+// response headers, which updates windows Tally already knows, or a refusal.
 type Observation struct {
 	LoginID string           `json:"loginId"`
 	Windows []ObservedWindow `json:"windows"`
+	// RenewalRefused means the provider refused to renew the login's token.
+	RenewalRefused bool `json:"renewalRefused,omitempty"`
 }
 
 type ObservedWindow struct {

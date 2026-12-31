@@ -147,7 +147,10 @@ function Facts({ s, home = false }: Account & { home?: boolean }) {
   const extra = u?.extraUsage;
   return (
     <span className="facts">
-      {!home && s.reading.error && <span className="warning">{s.reading.error.message}</span>}
+      {/* The login's own notice covers a rejected one, and says where to sign in. */}
+      {!home && s.reading.error && s.reading.error.code !== "credentials_rejected" && (
+        <span className="warning">{s.reading.error.message}</span>
+      )}
       {extra && extra.enabled !== false && (extra.used || extra.enabled || extra.limit) && (
         <span>
           Extra usage{" "}
@@ -244,6 +247,7 @@ function Identity({
 function Issue({ text }: { text: string }) {
   return <small className={/^(Sign|Reading)/.test(text) ? "warning" : undefined}>{text}</small>;
 }
+const noticeLevel = (l: Login) => (l.needsSignIn ? "warning" : "risk");
 function AccountRow({ s, login, pinned = 0 }: Account & { login?: Login; pinned?: number }) {
   const { state, lost } = useSession();
   const entries = login ? [login] : logins(state.machines, s.id).map((x) => x.l);
@@ -449,12 +453,12 @@ function Chooser({
             <Icon name="next" size={14} />
           </button>
           {l.active ? null : l.needsSignIn ? (
-            <small>Sign in to OpenCode</small>
+            <small>Signed out</small>
           ) : (
             <Switch s={s} m={m} l={l} chooser best={best?.l === l} done={done} />
           )}
         </div>
-        {l.active && l.needsSignIn && <small>Sign in to OpenCode</small>}
+        {l.notice && <small className={noticeLevel(l)}>{l.notice}</small>}
         {s.kind !== "api_key" && <Windows s={s} needsSignIn={l.needsSignIn} />}
         {!lost && s.reading.stale && s.reading.observedAt && (
           <small>
@@ -585,9 +589,10 @@ function Detail({
               )}
               {m.connection === "offline" ? (
                 <small>Offline</small>
-              ) : l.needsSignIn ? (
-                <small>Sign in to OpenCode</small>
+              ) : l.needsSignIn && !l.notice ? (
+                <small>Signed out</small>
               ) : null}
+              {l.notice && <small className={noticeLevel(l)}>{l.notice}</small>}
             </div>
           ))}
         </div>
@@ -656,6 +661,14 @@ export function Accounts() {
                 {m.connection === "offline" && <small>Offline</small>}
               </h2>
               {m.openCode.error && <p className="pad warning">{m.openCode.error.message}</p>}
+              {m.logins.map(
+                (l) =>
+                  l.notice && (
+                    <p className={`pad ${noticeLevel(l)}`} key={l.id}>
+                      {l.notice}
+                    </p>
+                  ),
+              )}
               {!rows.length && !m.openCode.error && (
                 <p className="pad">
                   {m.logins.length

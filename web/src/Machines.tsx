@@ -71,7 +71,7 @@ function Rule({ m, p }: { m: Machine; p: Integration }) {
             <>
               <span className="warning">
                 <Icon name="alert" size={15} />{" "}
-                {active?.needsSignIn ? "Sign in" : noTarget ? "No backup ready" : "Switch failed"}
+                {active?.needsSignIn ? "Signed out" : noTarget ? "No backup ready" : "Switch failed"}
               </span>
               {!active?.needsSignIn && !noTarget && <small>{summary}</small>}
             </>
@@ -91,10 +91,10 @@ function Rule({ m, p }: { m: Machine; p: Integration }) {
             {saved.problem.message}
           </p>
         )}
-        {active?.needsSignIn && (
-          <p className="advice warning">
+        {active?.notice && (
+          <p className={`advice ${active.needsSignIn ? "warning" : "risk"}`}>
             <Icon name="alert" />
-            Sign in to {active.label} in OpenCode.
+            {active.notice}
           </p>
         )}
         {last && (
@@ -194,7 +194,7 @@ function Rule({ m, p }: { m: Machine; p: Integration }) {
                   <span>
                     {name(id)}
                     {key(id) && <small>Per token</small>}
-                    {login(id)?.needsSignIn && <small>Sign in required</small>}
+                    {login(id)?.needsSignIn && <small>Signed out</small>}
                   </span>
                 </span>
                 <div className="tools">

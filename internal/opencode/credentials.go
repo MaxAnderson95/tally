@@ -29,6 +29,9 @@ type Credential struct {
 	Metadata    map[string]any
 	// ExpiresAt is zero for API keys and for tokens issued without a lifetime.
 	ExpiresAt time.Time
+	// SignInEndsAt is when the provider stops renewing the token, however often
+	// it is renewed. It is zero when the login does not say.
+	SignInEndsAt time.Time
 }
 
 // Usable reports whether the stored token can authenticate a request now.
@@ -136,6 +139,10 @@ func (c *Credential) decode(data []byte) (supported bool, err error) {
 		c.Kind, c.Secret = api.KindSubscription, value.Access
 		if value.Expires > 0 {
 			c.ExpiresAt = time.UnixMilli(value.Expires)
+		}
+		// The opencode-claude-auth plugin saves this from Anthropic's answer.
+		if ends, ok := value.Metadata["refreshExpires"].(float64); ok && ends > 0 {
+			c.SignInEndsAt = time.UnixMilli(int64(ends))
 		}
 		return true, nil
 	}

@@ -17,6 +17,9 @@ func loadState(path string, log *slog.Logger) savedState {
 	if state.Identities == nil {
 		state.Identities = map[string]identity{}
 	}
+	if state.Logins == nil {
+		state.Logins = map[string]evidence{}
+	}
 	if state.Readings == nil {
 		state.Readings = map[string]reading{}
 	}

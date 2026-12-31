@@ -137,8 +137,8 @@ func (s *server) machineRoutes() http.Handler {
 	routes.HandleFunc("DELETE "+prefix+"threads/{threadId}/pins/{integration}", func(w http.ResponseWriter, r *http.Request) {
 		done(w, f.UnpinThread(r.Context(), r.PathValue("threadId"), r.PathValue("integration")))
 	})
-	routes.HandleFunc("POST "+prefix+"observations", command(func(_ *http.Request, body api.Observation) error {
-		return f.Observe(body)
+	routes.HandleFunc("POST "+prefix+"observations", command(func(r *http.Request, body api.Observation) error {
+		return f.Observe(r.Context(), body)
 	}))
 	routes.HandleFunc("PUT "+prefix+"subscriptions/{subscriptionId}/warmup", command(func(r *http.Request, body api.WarmupSettings) error {
 		return f.SetWarmup(r.Context(), r.PathValue("subscriptionId"), body)

@@ -149,7 +149,7 @@ paths:
   /api/v2/machines/{machineId}/observations:
     post:
       operationId: observeUsage
-      summary: Report usage seen in a provider's response headers
+      summary: Report what a provider said about a login
       parameters:
         - { $ref: '#/components/parameters/machineId' }
       requestBody:
@@ -519,14 +519,15 @@ components:
       type: object
       description: A subscription's stored sign-in or API key on one machine.
       additionalProperties: false
-      required: [id, subscriptionId, integration, label, active, needsSignIn]
+      required: [id, subscriptionId, integration, label, active, needsSignIn, notice]
       properties:
         id: { type: string, description: "OpenCode's credential ID, unique to the machine." }
         subscriptionId: { type: string }
         integration: { type: string, enum: [anthropic, openai, opencode, opencode-go, xai] }
         label: { type: string }
         active: { type: boolean, description: Whether OpenCode uses it by default for this integration. }
-        needsSignIn: { type: boolean }
+        needsSignIn: { type: boolean, description: "Whether this machine holds no token for the login, or the provider refuses the one it has. Another machine's login to the same subscription can still work." }
+        notice: { type: string, nullable: true, description: "What a person must do, and on which machine, when the login needs a sign-in or will need one within days." }
     Subscription:
       type: object
       additionalProperties: false
@@ -684,6 +685,7 @@ components:
               id: { type: string }
               usedPercent: { type: number }
               resetsAt: { type: string, format: date-time, nullable: true }
+        renewalRefused: { type: boolean, description: "The provider refused to renew the login's token. Never set it for a failed connection, a rate limit or a provider's own error." }
     PairingCodeRequest:
       type: object
       required: [access]

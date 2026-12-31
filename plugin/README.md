@@ -32,7 +32,7 @@ The OpenCode server reads these from its environment:
 
 ## Terminal
 
-The prompt footer shows the account this thread uses, with the account-wide window closest to its limit and its reset: `Work · 42% left, resets in 2h 10m`. The sidebar lists the account this thread uses for every provider with at least two. In a T3 Code delegate, both ignore a pin inherited from its parent thread.
+The prompt footer shows the account this thread uses, with the account-wide window closest to its limit and its reset: `Work · 42% left, resets in 2h 10m`. The sidebar lists the account this thread uses for every provider with at least two. It also says which accounts on any machine need a new sign-in, or will within days. In a T3 Code delegate, both ignore a pin inherited from its parent thread.
 
 - `/account` pins this thread to an account. Choose **Follow default** to unpin it. From the home screen it starts a new thread, so the first message already uses the chosen account.
 - `/machine-account` changes the default account on this or a linked machine. Pinned threads keep their account.
@@ -58,8 +58,8 @@ A thread that T3 Code delegated uses its parent thread's pin and backups too, an
 
 Two things move a pinned thread:
 
-- **Before the account runs out:** the Tally server moves the thread to its first backup with usage left, and returns it to a better account of the pin after a reset. The threshold is the one set for failover, 2% remaining unless changed. A thread on an account with extra usage on moves to the default account when no backup is ready. See [Pinned threads](../docs/SERVER.md#pinned-threads).
-- **When a request fails** because the account was removed, can't sign in or is out of usage: the plugin moves the thread to a better account of its pin that has usage again, else to its next backup, else to the default account, retries the request and adds a notice to the transcript. A delegate whose own pin has no backup goes to its parent thread's pin instead. It skips backups that Tally shows as used up or that can't sign in, and takes an API key only after every subscription. A refused account keeps its place in the pin's order only if Tally shows it as used up; otherwise it leaves the pin. A thread that moves to the default account keeps its unused backups, and is then pinned to that account. If the default is an API key, the thread only follows it and keeps no backups.
+- **Before the account runs out, or when its sign-in ends:** the Tally server moves the thread to its first backup with usage left, and returns it to a better account of the pin after a reset or a new sign-in. The threshold is the one set for failover, 2% remaining unless changed. A thread on an account with extra usage on moves to the default account when no backup is ready. See [Pinned threads](../docs/SERVER.md#pinned-threads).
+- **When a request fails** because the account was removed, can't sign in or is out of usage: the plugin moves the thread to a better account of its pin that has usage again, else to its next backup, else to the default account, retries the request and adds a notice to the transcript. A delegate whose own pin has no backup goes to its parent thread's pin instead. It skips backups that Tally shows as used up or that can't sign in, and takes an API key only after every subscription. A refused account keeps its place in the pin's order only if Tally shows it as used up or signed out; otherwise it leaves the pin. A thread that moves to the default account keeps its unused backups, and is then pinned to that account. If the default is an API key, the thread only follows it and keeps no backups.
 
 Once a used-up account that the thread left has usage again, the Tally server moves the thread back to it.
 
@@ -83,6 +83,8 @@ Usage comes from Anthropic's and ChatGPT's response headers, and from ChatGPT's 
 ## Token refresh
 
 OpenCode refreshes a login's token only when a request uses it, so an unused account's token expires and Tally can no longer read its usage. Every two to three minutes the plugin asks OpenCode to resolve each saved login, and OpenCode refreshes the ones with under five minutes left. The plugin never handles the refresh itself. A login that fails is tried again after 15 minutes, then at doubling intervals up to 6 hours.
+
+When a provider refuses to renew a login, the plugin tells the Tally server, which then shows that the login needs a new sign-in on this machine.
 
 Each server process runs one loop, however many projects are open. Refreshes, failures and recoveries are logged to `~/.local/share/opencode/token-refresh.log`, or under `$XDG_DATA_HOME`.
 
