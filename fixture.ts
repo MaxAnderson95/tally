@@ -40,6 +40,7 @@ const login = (id: string, subscriptionId: string, label: string, active = false
   label,
   active,
   needsSignIn: false,
+  notice: null,
 })
 
 /** Two linked machines signed in to the same two subscriptions, and an API key on one of them. */

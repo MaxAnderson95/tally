@@ -49,7 +49,7 @@ function t3Code(threads: Record<string, T3Thread>, data = "userdata") {
 }
 
 /** `left` is what Tally shows as remaining for each account, with failover at 10%. Without it Tally doesn't answer. */
-function harness(options: { broken?: string[]; id?: string; left?: Record<string, number>; t3?: string } = {}) {
+function harness(options: { broken?: string[]; ended?: string[]; signedOut?: string[]; id?: string; left?: Record<string, number>; t3?: string } = {}) {
   const sessions = new Map<string, FakeSession>([
     ["root", { id: "root", metadata: { other: 1 } }],
     ["child", { id: "child", parentID: "root", metadata: { sessionAccount: { anthropic: "cred_stale" } } }],
@@ -74,12 +74,15 @@ function harness(options: { broken?: string[]; id?: string; left?: Record<string
       connection: {
         resolve: async ({ id }: { id: string }) => {
           if (options.broken?.includes(id)) throw new Error("refresh failed")
+          if (options.ended?.includes(id)) throw new Error("", { cause: new Error("token refresh failed (400): Refresh token expired") })
           return { type: "oauth", access: `token-${id}` }
         },
       },
     },
   } as unknown as Context
+  const refused = new Set(options.signedOut)
   const tally = {
+    renewalRefused: async (id: string) => void refused.add(id),
     state: async () => {
       if (!options.left) throw new Error("Tally is not running")
       const state = fixture()
@@ -88,7 +91,7 @@ function harness(options: { broken?: string[]; id?: string; left?: Record<string
       const [subscription] = state.subscriptions
       const usage = subscription!.usage!
       machine.failover = [{ integration: integration.id, thresholdPercent: 10 } as (typeof machine.failover)[number]]
-      machine.logins = Object.keys(options.left).map((id) => ({ ...login!, id, subscriptionId: `sub_${id}` }))
+      machine.logins = Object.keys(options.left).map((id) => ({ ...login!, id, subscriptionId: `sub_${id}`, needsSignIn: refused.has(id) }))
       state.subscriptions = Object.entries(options.left).map(([id, remainingPercent]) => ({
         ...subscription!,
         id: `sub_${id}`,
@@ -128,7 +131,7 @@ describe("accounts", () => {
   })
 
   test("falls back with one notice on the root when the account is removed", async () => {
-    const { accounts, integration, notices } = harness()
+    const { accounts, sessions, integration, notices } = harness()
     await accounts.set("root", "anthropic", "cred_home")
     integration.connections = [work, api]
     const results = await Promise.all([accounts.pinned("child", "anthropic"), accounts.pinned("root", "anthropic")])
@@ -136,6 +139,8 @@ describe("accounts", () => {
     expect(notices.map((item) => [item.sessionID, item.description])).toEqual([
       ["root", 'The Anthropic account this thread was using was removed. This thread now uses the default account, "Work".'],
     ])
+    // The server returns the thread if the account comes back with a new login.
+    expect(sessions.get("root")?.metadata).toEqual({ other: 1, tallyPreferredAccounts: { anthropic: ["cred_home"] } })
   })
 
   test("falls back when the account can't sign in", async () => {
@@ -143,6 +148,49 @@ describe("accounts", () => {
     await accounts.set("root", "anthropic", "cred_home")
     expect(await accounts.pinned("root", "anthropic")).toBeUndefined()
     expect(notices).toHaveLength(1)
+  })
+
+  test("keeps an account whose sign-in ended in the order, so the thread returns after a new one", async () => {
+    const { accounts, sessions, integration } = harness({ ended: ["cred_home"], left: { cred_home: 50, cred_third: 50 } })
+    integration.connections.push(third as never)
+    sessions.get("root")!.metadata = {
+      sessionAccount: { anthropic: "cred_home" },
+      tallyBackupAccounts: { anthropic: ["cred_third", "cred_api"] },
+    }
+    expect((await accounts.pinned("root", "anthropic"))?.connection.label).toBe("Third")
+    expect(sessions.get("root")?.metadata).toEqual({
+      sessionAccount: { anthropic: "cred_third" },
+      tallyBackupAccounts: { anthropic: ["cred_api"] },
+      tallyPreferredAccounts: { anthropic: ["cred_home"] },
+    })
+  })
+
+  test("keeps the pin as it is when only a signed-out default is left", async () => {
+    const { accounts, sessions, integration, notices } = harness({ signedOut: ["cred_work"], left: { cred_work: 50, cred_third: 0 } })
+    integration.connections = [work, third as never]
+    const metadata = {
+      sessionAccount: { anthropic: "cred_gone" },
+      tallyBackupAccounts: { anthropic: ["cred_third"] },
+    }
+    sessions.get("root")!.metadata = metadata
+    expect(await accounts.pinned("root", "anthropic")).toBeUndefined()
+    expect(sessions.get("root")?.metadata).toEqual(metadata)
+    expect(notices).toHaveLength(0)
+  })
+
+  test("keeps the pin as it is when the default fails to sign in just now", async () => {
+    for (const backups of [["cred_work"], ["cred_third"]]) {
+      const { accounts, sessions, integration, notices } = harness({ ended: ["cred_work"], left: { cred_work: 50, cred_third: 0 } })
+      integration.connections = [work, third as never]
+      const metadata = {
+        sessionAccount: { anthropic: "cred_gone" },
+        tallyBackupAccounts: { anthropic: backups },
+      }
+      sessions.get("root")!.metadata = metadata
+      expect(await accounts.pinned("root", "anthropic")).toBeUndefined()
+      expect(sessions.get("root")?.metadata).toEqual(metadata)
+      expect(notices).toHaveLength(0)
+    }
   })
 
   test("uses the first backup that can sign in, right away and with one notice", async () => {
@@ -295,9 +343,11 @@ describe("accounts", () => {
       tallyBackupAccounts: { anthropic: ["cred_api", "cred_home"] },
     }
     expect((await accounts.pinned("root", "anthropic"))?.connection.label).toBe("API")
+    // The removed account keeps its place for its next login.
     expect(sessions.get("root")?.metadata).toEqual({
       sessionAccount: { anthropic: "cred_api" },
-      tallyPreferredAccounts: { anthropic: ["cred_home"] },
+      tallyPreferredAccounts: { anthropic: ["cred_gone"] },
+      tallyBackupAccounts: { anthropic: ["cred_home"] },
     })
   })
 
@@ -337,13 +387,18 @@ describe("accounts", () => {
       other: 1,
       sessionAccount: { anthropic: "cred_third", openai: "gpt" },
       tallyBackupAccounts: { anthropic: ["cred_api"] },
+      tallyPreferredAccounts: { anthropic: ["cred_gone"] },
     })
     expect(notices.map((item) => item.description)).toEqual([
       'Anthropic account "Personal" is out of usage. This thread now uses its backup, "Third".',
     ])
     await accounts.fallBack("root", "anthropic", third, "is out of usage")
     await accounts.fallBack("root", "anthropic", api, "is out of credit")
-    expect(sessions.get("root")?.metadata).toEqual({ other: 1, sessionAccount: { openai: "gpt" } })
+    expect(sessions.get("root")?.metadata).toEqual({
+      other: 1,
+      sessionAccount: { openai: "gpt" },
+      tallyPreferredAccounts: { anthropic: ["cred_gone"] },
+    })
     expect(notices.at(-1)?.description).toEndWith('This thread now uses the default account, "Work".')
   })
 

@@ -200,7 +200,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Report usage seen in a provider's response headers */
+        /** Report what a provider said about a login */
         post: operations["observeUsage"];
         delete?: never;
         options?: never;
@@ -632,7 +632,10 @@ export interface components {
             label: string;
             /** @description Whether OpenCode uses it by default for this integration. */
             active: boolean;
+            /** @description Whether this machine holds no token for the login, or the provider refuses the one it has. Another machine's login to the same subscription can still work. */
             needsSignIn: boolean;
+            /** @description What a person must do, and on which machine, when the login needs a sign-in or will need one within days. */
+            notice: string | null;
         };
         Subscription: {
             /** @description The same on every machine when identified is true. */
@@ -762,6 +765,8 @@ export interface components {
                 /** Format: date-time */
                 resetsAt: string | null;
             }[];
+            /** @description The provider refused to renew the login's token. Never set it for a failed connection, a rate limit or a provider's own error. */
+            renewalRefused?: boolean;
         };
         PairingCodeRequest: {
             /** @enum {string} */

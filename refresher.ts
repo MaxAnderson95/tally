@@ -21,6 +21,8 @@ export type Api = {
 export type Deps = {
   now: () => number
   log: (line: string) => void
+  /** The provider refused to renew a login's token, so only a new sign-in helps. */
+  refused: (credentialID: string) => void
 }
 
 export const BACKOFF_BASE_MS = 15 * 60_000
@@ -48,6 +50,17 @@ export function describe(err: unknown): string {
   }
   if (parts.length === 0) return err instanceof Error ? err.name : String(err)
   return parts.join(": ")
+}
+
+// What providers answer when a refresh token has ended or was revoked. A failed connection, a rate limit and a
+// provider's own error must not match, because the login still works after those.
+const REFUSED = /invalid_grant|refresh token (expired|not found or invalid)|connect again\.$|^request failed: 401$|SignedOut/im
+
+/** Whether a failed refresh means that the login needs a new sign-in. */
+export function needsSignIn(err: unknown): boolean {
+  for (let cur = err, depth = 0; cur instanceof Error && depth < 5; cur = cur.cause, depth++)
+    if (REFUSED.test(cur.message) || REFUSED.test(cur.name)) return true
+  return false
 }
 
 export class Refresher {
@@ -105,6 +118,7 @@ export class Refresher {
       const delay = Math.min(BACKOFF_BASE_MS * 2 ** (count - 1), BACKOFF_MAX_MS)
       this.failures.set(connection.id, { count, retryAt: this.deps.now() + delay })
       this.deps.log(`failed ${name} attempt=${count} retry_in=${Math.round(delay / 60_000)}m: ${describe(err)}`)
+      if (needsSignIn(err)) this.deps.refused(connection.id)
     }
   }
 }
