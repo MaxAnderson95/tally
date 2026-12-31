@@ -16,7 +16,8 @@ afterEach(() => {
 function harness(left: { work: number; home: number }) {
   const state = fixture()
   const machine = state.machines.find(({ id }) => id === state.machineId)!
-  const world = { now: NOW, order: ["mac_work"], refreshes: 0, state: state as State | undefined }
+  const follow = (id: string, pinned = false) => ({ ids: [id], pinned, defaultID: pinned ? "mac_work" : id })
+  const world = { now: NOW, order: follow("mac_work"), refreshes: 0, state: state as State | undefined }
   machine.failover = [
     { integration: "anthropic", enabled: true, thresholdPercent: 2, loginIds: ["mac_work", "mac_home"] } as (typeof machine.failover)[number],
   ]
@@ -36,16 +37,16 @@ function harness(left: { work: number; home: number }) {
     },
     provider: { get: async () => ({ data: { id: "anthropic" } }) },
     integration: { get: async () => ({ data: { id: "anthropic", name: "Anthropic" } }) },
-    storage: { get: async (key: string) => stored.get(key), set: async (key: string, value: unknown) => void stored.set(key, value) },
+    storage: { get: async (key: string) => stored.get(key), set: async (key: string, value: unknown) => void stored.set(key, value), remove: async (key: string) => void stored.delete(key) },
   }
   const tally = {
     state: async () => {
       if (!world.state) throw new Error("Tally is not running")
-      return world.state
+      return structuredClone(world.state)
     },
     refresh: async () => {
       world.refreshes++
-      return state
+      return structuredClone(state)
     },
   }
   const create = () => {
@@ -57,7 +58,7 @@ function harness(left: { work: number; home: number }) {
   const refuse = (attempt: number, sessionID = "root") =>
     outage.hold({ sessionID, integrationID: "anthropic", loginID: "mac_work", attempt })
   const pass = (ms: number) => void (world.now += ms)
-  return { world, state, machine, show, outage, create, refuse, pass }
+  return { world, follow, state, machine, show, outage, create, refuse, pass }
 }
 
 const settled = async (promise: Promise<unknown>) => (await Promise.race([promise.then(() => "done"), Bun.sleep(20)])) === "done"
@@ -85,6 +86,21 @@ test("tells a thread once per outage when usage is back, and never its subagents
   expect((await outage.notices("root", false))[0]!.description).toEndWith(", in 1h.")
 })
 
+test("tells it again when usage came back early and ran out again", async () => {
+  const { outage, show, pass } = harness({ work: 0, home: 0 })
+  const count = async (work: number) => {
+    show({ work })
+    pass(1)
+    return (await outage.notices("root", false)).length
+  }
+  expect(await count(0)).toBe(1)
+  // Two readings of one limit can differ by a fraction of a percent.
+  expect(await count(3)).toBe(0)
+  expect(await count(0)).toBe(0)
+  expect(await count(100)).toBe(0)
+  expect(await count(0)).toBe(1)
+})
+
 test("says nothing while a thread can go on without paying", async () => {
   const quiet = async (change: (world: ReturnType<typeof harness>) => void) => {
     const world = harness({ work: 1, home: 1 })
@@ -94,7 +110,7 @@ test("says nothing while a thread can go on without paying", async () => {
   expect(await quiet(({ show }) => show({ home: 3 }))).toEqual([])
   // Paid extra usage keeps requests going, and overage-guard asks about it.
   expect(await quiet(({ state }) => void (state.subscriptions[0]!.usage!.extraUsage = { enabled: true } as never))).toEqual([])
-  expect(await quiet(({ world }) => void (world.order = ["mac_key"]))).toEqual([])
+  expect(await quiet(({ world, follow }) => void (world.order = follow("mac_key")))).toEqual([])
   expect(await quiet(({ world }) => void (world.state = undefined))).toEqual([])
   // An account the thread may not use, and a key, are no room.
   const alone = ({ machine, show }: ReturnType<typeof harness>) => {
@@ -107,39 +123,69 @@ test("says nothing while a thread can go on without paying", async () => {
 
 test("holds a refused request until its account has usage, then says how long that took", async () => {
   const { outage, refuse, pass, show } = harness({ work: 0, home: 0 })
-  // The first refusal goes straight back, so OpenCode and T3 Code show that the thread is retrying.
-  expect(await refuse(2)).toBe(1_000)
-  const held = refuse(3)
+  // Nothing is announced meanwhile, because that would start T3 Code's ten minutes.
+  const held = refuse(2)
   expect(await settled(held)).toBe(false)
-  pass(10 * 60_000)
+  pass(2 * HOUR)
+  expect(await settled(held)).toBe(false)
   show({ work: 100 })
+  pass(1)
   expect(await held).toBeWithin(5_000, 15_000)
   const [notice] = await outage.notices("root", false)
-  expect(notice!.description).toBe("Usage is back. This thread waited 10m for it.")
+  expect(notice!.description).toBe("Usage is back. This thread waited 2h for it.")
   expect(await outage.notices("root", false)).toEqual([])
 })
 
-test("lets go within T3 Code's 15 minutes, and sleeps until the reset on the last attempt", async () => {
-  const { refuse, pass } = harness({ work: 0, home: 0 })
-  await refuse(2)
-  const held = refuse(3)
+test("holds a request that is refused right after a reading with usage left", async () => {
+  const { outage, refuse, show } = harness({ work: 5, home: 0 })
+  await outage.notices("root", false)
+  show({ work: 0 })
+  expect(await settled(refuse(2))).toBe(false)
+})
+
+test("tries again after the reset when Tally has stopped", async () => {
+  const { refuse, pass, world } = harness({ work: 0, home: 0 })
+  const held = refuse(2)
   expect(await settled(held)).toBe(false)
-  pass(14 * 60_000)
-  expect(await held).toBe(1_000)
-  const minutes = 2.5 * 60 - 14
-  expect(await refuse(11)).toBeWithin((minutes + 1) * 60_000, (minutes + 2) * 60_000)
+  world.state = undefined
+  pass(2.5 * HOUR)
+  expect(await settled(held)).toBe(false)
+  pass(60_000)
+  expect(await held).toBeWithin(5_000, 15_000)
+})
+
+test("announces waits past T3 Code's ten minutes once a retry was announced, the last one until the reset", async () => {
+  const { refuse } = harness({ work: 0, home: 0 })
+  expect(await refuse(3)).toBe(11 * 60_000)
+  expect(await refuse(10)).toBe(11 * 60_000)
+  expect(await refuse(11)).toBe(2.5 * HOUR + 60_000)
 })
 
 test("goes on with the account the server moves the thread to", async () => {
-  const { refuse, show, world } = harness({ work: 0, home: 0 })
-  await refuse(2)
-  const held = refuse(3)
+  const { refuse, show, pass, world, follow } = harness({ work: 0, home: 0 })
+  const held = refuse(2)
   show({ home: 100 })
+  pass(1)
   expect(await settled(held)).toBe(false)
-  world.order = ["mac_home"]
+  world.order = follow("mac_home")
   expect(await held).toBeWithin(5_000, 15_000)
   // Refused just before the move.
   expect(await refuse(2, "child")).toBe(0)
+})
+
+test("goes on with an API key that a person picks meanwhile", async () => {
+  const { refuse, world, follow } = harness({ work: 0, home: 0 })
+  const held = refuse(2)
+  expect(await settled(held)).toBe(false)
+  world.order = follow("mac_key")
+  expect(await held).toBeWithin(5_000, 15_000)
+})
+
+test("doesn't count on an account a pinned thread can't reach on its last attempt", async () => {
+  const { refuse, world, follow } = harness({ work: 0, home: 0 })
+  // Pinned to Personal, while Work is the default and in the failover list, and resets first.
+  world.order = follow("mac_home", true)
+  expect(await refuse(11)).toBe(5 * HOUR + 60_000)
 })
 
 test("leaves a refusal alone when its account isn't out of usage", async () => {
@@ -147,32 +193,42 @@ test("leaves a refusal alone when its account isn't out of usage", async () => {
   expect(await refuse(2)).toBeUndefined()
   // Tally may just not have read the account since it ran out.
   expect(world.refreshes).toBe(1)
-  world.order = ["mac_key"]
-  expect(await refuse(2)).toBeUndefined()
   world.state = undefined
   expect(await refuse(2)).toBeUndefined()
+
+  // Signed out, with usage left everywhere.
+  const signedOut = harness({ work: 40, home: 40 })
+  signedOut.machine.logins[0]!.needsSignIn = true
+  expect(await signedOut.refuse(2)).toBeUndefined()
 })
 
 test("tries again when the provider lags behind its own reset", async () => {
   const { refuse, show, pass } = harness({ work: 0, home: 0 })
-  await refuse(2)
+  const held = refuse(2)
+  expect(await settled(held)).toBe(false)
   show({ work: 100 })
   pass(1_000)
+  await held
+  pass(15_000)
   expect(await refuse(3)).toBeWithin(5_000, 15_000)
   pass(5 * 60_000)
   expect(await refuse(4)).toBeUndefined()
 })
 
 test("ends the hold of a thread that has moved on, and every hold when the plugin stops", async () => {
-  const { outage, refuse } = harness({ work: 0, home: 0 })
-  await refuse(2)
-  const abandoned = refuse(3)
+  const { outage, refuse, show, pass } = harness({ work: 0, home: 0 })
+  const abandoned = refuse(2)
   expect(await settled(abandoned)).toBe(false)
   await outage.notices("root", true)
   expect(await settled(abandoned)).toBe(true)
+  // It left nothing behind for the new step, whose own outage starts afresh.
+  show({ work: 100 })
+  pass(1)
+  expect(await refuse(2)).toBeUndefined()
+  show({ work: 0 })
+  pass(1)
 
-  await refuse(2, "child")
-  const stopped = refuse(3, "child")
+  const stopped = refuse(2, "child")
   expect(await settled(stopped)).toBe(false)
   outage.stop()
   expect(await settled(stopped)).toBe(true)

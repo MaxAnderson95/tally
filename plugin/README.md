@@ -77,13 +77,13 @@ Once a used-up account that the thread left has usage again, the Tally server mo
 These cover every account a thread may use: its pin and backups, the default account, and the failover list if failover is on. API keys and paid extra usage don't count as usage left.
 
 - **Nearly out:** when each one is at the failover threshold or below, the agent is told once per outage to finish its step, save its work, say so in one sentence and keep working. The message says when usage is back and also appears in OpenCode's transcript. Subagents don't get it. A thread whose account has extra usage or credits doesn't either, because it can go on; `overage-guard` asks about that one.
-- **Out:** a refused request waits instead of failing, so the thread and its subagents stay where they are. OpenCode and T3 Code show it as retrying. Within 15 seconds of the thread's account having usage again, through a reset, a switch or a new sign-in, the request goes out again after a pause of 5 to 15 seconds. At its next step the agent reads how long it waited.
+- **Out:** a refused request waits instead of failing, so the thread and its subagents stay where they are. OpenCode and T3 Code show it as working. Within 15 seconds of the thread's account having usage again, through a reset, a switch or a new sign-in, the request goes out again after a pause of 5 to 15 seconds. At its next step the agent reads how long it waited.
 
 A thread that had finished, was stopped or asks a question isn't waiting, so nothing starts it. If OpenCode restarts, it continues the interrupted thread itself, and the request waits again.
 
-A thread stays that responsive for nearly two hours. After that it sleeps until the first reset Tally knows of, and no longer notices usage that comes back sooner; stop it and send a message to go on. The limit comes from OpenCode, which sends a request again at most ten times a step, and from T3 Code, which stops a turn that shows no sign of life for 15 minutes after a retry.
+If Tally stops meanwhile, the request goes out again a minute after the reset it last knew of. If the provider refuses a request that was already sent again, the thread shows as retrying and tries every 11 minutes instead, and the tenth time after the reset. T3 Code ends a turn ten minutes after its first announced retry unless a single delay is longer, and OpenCode sends a request again at most ten times a step.
 
-A refusal Tally can't confirm as an account out of usage fails as before.
+A refusal fails as before when Tally can't confirm that usage ran out, or when a reset wouldn't help, such as a subscription that ended.
 
 ## How it works
 

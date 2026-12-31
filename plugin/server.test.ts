@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
+import { fixture } from "./fixture.ts"
 import plugin from "./server.ts"
 
 const stops: (() => unknown)[] = []
@@ -70,6 +71,30 @@ test("requests refused together all retry on the default account", async () => {
   // The default account running out is an ordinary failure.
   expect(await send("one")).toBe("key-work")
   expect(await refuse("one")).toEqual({ retry: false })
+})
+
+test("an unpinned thread waits when its account is out of usage, but not when its subscription lapsed", async () => {
+  process.env.TALLY_TOKEN = "secret-token"
+  const state = fixture()
+  const machine = state.machines.find(({ id }) => id === state.machineId)!
+  machine.logins = [{ ...machine.logins[0]!, id: "work", integration: "opencode-go" }]
+  state.subscriptions[0]!.usage!.windows[0]!.remainingPercent = 0
+  const fetched = spyOn(globalThis, "fetch").mockImplementation((async () => Response.json(state)) as unknown as typeof fetch)
+  try {
+    const { hooks, sessions } = await harness("opencode-go")
+    sessions.loose = { id: "loose" }
+    const request = new Request("https://api.test", { headers: { "x-api-key": "key-work" } })
+    await hooks.get("http.request")!({ sessionID: "loose", kind: "primary", model: { providerID: "acme-models" }, request })
+    const refuse = async (type: string) => {
+      const evt = { sessionID: "loose", attempt: 3, error: { type }, decision: { retry: false } }
+      await hooks.get("retry")!(evt)
+      return evt.decision.retry
+    }
+    expect(await refuse("provider.go-access")).toBe(false)
+    expect(await refuse("provider.go-limit")).toBe(true)
+  } finally {
+    fetched.mockRestore()
+  }
 })
 
 test("matches the account header to the token after another OpenCode process switches the default", async () => {

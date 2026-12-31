@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
-import type { Accounts } from "./accounts.ts"
-import { billsBeyondPlan, duration, hasRoom, subscriptionOf, thisMachine, thresholdOf, usedUpWindows } from "./display.ts"
+import { RETURN_MARGIN, type Accounts, type Order } from "./accounts.ts"
+import { billsBeyondPlan, duration, hasRoom, subscriptionOf, thisMachine, thresholdOf, usedUp, usedUpWindows } from "./display.ts"
 import type { State, Tally } from "./tally.ts"
 
 type Context = Pick<Parameters<Plugin.Plugin["setup"]>[0], "integration" | "provider" | "session" | "storage">
@@ -37,12 +37,14 @@ export interface Outage {
 }
 
 const POLL_MS = 15_000
-// OpenCode sends a request again at most ten times a step. T3 Code stops a turn that stays silent for 15 minutes after
-// an announced retry. So each hold ends before that, and the last attempt sleeps until the reset.
+// Every delay is announced as a retry, and T3 Code ends a turn ten minutes after its first one unless a single delay is
+// at least that long. A first refusal is therefore held without announcing anything, and a later one gets a long delay.
+const FIRST_ATTEMPT = 2
+const ANNOUNCED_MS = 11 * 60_000
+// OpenCode sends a request again at most ten times a step, so the last attempt waits for the reset.
 const LAST_ATTEMPT = 11
-const HOLD_MS = 14 * 60_000
-// Long enough for OpenCode and T3 Code to show that the thread is waiting to try again.
-const ANNOUNCED_MS = 1_000
+// How long to wait for an account whose reset isn't known.
+const UNKNOWN_RESET_MS = 60 * 60_000
 // How long after a hold a refusal still counts as the provider lagging behind its own reset.
 const SETTLE_MS = 3 * 60_000
 // The Tally server moves a thread to an account that is back within a minute.
@@ -51,11 +53,15 @@ const SWITCH_MS = 60_000
 const clock = (time: number) =>
   new Date(time).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short" })
 
-/** The subscriptions on this machine that a thread may use: its own order, and the failover list once that is on. */
-function choices(state: State, integrationID: string, order: string[]) {
+/**
+ * The subscriptions on this machine that a thread may use: its own order, the default account, and the failover list once
+ * that is on. `unaided` leaves out the ones a pinned thread reaches only through another refusal.
+ */
+function choices(state: State, integrationID: string, { ids: own, pinned, defaultID }: Order, unaided = false) {
   const machine = thisMachine(state)
   const rule = machine?.failover.find((item) => item.integration === integrationID)
-  const ids = new Set([...order, ...(rule?.enabled ? rule.loginIds : [])])
+  const shared = pinned && unaided ? [] : [defaultID, ...(rule?.enabled ? rule.loginIds : [])]
+  const ids = new Set([...own, ...shared])
   return (machine?.logins ?? []).flatMap((login) => {
     const subscription = ids.has(login.id) ? subscriptionOf(state, login) : undefined
     return subscription?.kind === "subscription" ? [{ login, subscription }] : []
@@ -63,8 +69,8 @@ function choices(state: State, integrationID: string, order: string[]) {
 }
 
 /** When the first of a thread's used-up subscriptions has usage again. */
-function nextReset(state: State, integrationID: string, order: string[]): number | undefined {
-  const resets = choices(state, integrationID, order).flatMap(({ login, subscription }) => {
+function nextReset(state: State, integrationID: string, order: Order, unaided = false): number | undefined {
+  const resets = choices(state, integrationID, order, unaided).flatMap(({ login, subscription }) => {
     const windows = login.needsSignIn ? [] : usedUpWindows(subscription, thresholdOf(state, integrationID))
     const last = Math.max(...windows.map(({ resetsAt }) => Date.parse(resetsAt ?? "")))
     return Number.isFinite(last) ? [last] : []
@@ -76,9 +82,9 @@ function nextReset(state: State, integrationID: string, order: string[]): number
  * Whether every account a thread may use is nearly out. API keys don't count as room. An account that bills beyond its
  * plan is never refused, so a thread on one can keep working.
  */
-function isOut(state: State, integrationID: string, order: string[]): boolean {
+function isOut(state: State, integrationID: string, order: Order): boolean {
   const all = choices(state, integrationID, order)
-  const current = all.find(({ login }) => login.id === order[0])
+  const current = all.find(({ login }) => login.id === order.ids[0])
   if (!current || billsBeyondPlan(current.subscription)) return false
   return all.every(({ login }) => hasRoom(state, integrationID, login.id) === false)
 }
@@ -123,10 +129,13 @@ export function createOutage(
     const state = await read()
     if (!state) return []
     const order = await accounts.order(sessionID, integrationID)
-    const back = isOut(state, integrationID, order) ? nextReset(state, integrationID, order) : undefined
-    if (!back || back <= now()) return []
     const key = `outage/${integrationID}/${sessionID}`
     const told = await ctx.storage.get(key)
+    // A switch or a spent reset can end an outage early, and the next one deserves its own message.
+    const isOver = choices(state, integrationID, order).some(({ login }) => hasRoom(state, integrationID, login.id, RETURN_MARGIN))
+    if (isOver && told !== undefined) await ctx.storage.remove(key)
+    const back = isOut(state, integrationID, order) ? nextReset(state, integrationID, order) : undefined
+    if (!back || back <= now()) return []
     if (typeof told === "number" && told > now()) return []
     await ctx.storage.set(key, back)
     const { data: integration } = await ctx.integration.get({ integrationID })
@@ -157,39 +166,44 @@ export function createOutage(
       const step = steps.get(sessionID)
       const before = holds.get(sessionID)
       const again = (delay: number) => {
-        holds.set(sessionID, { from: before?.from ?? from, to: now() + delay })
+        // OpenCode doesn't tell a hook that its request was stopped, so an old hold can end during a newer step.
+        if (steps.get(sessionID) === step) holds.set(sessionID, { from: before?.from ?? from, to: now() + delay })
         return delay
       }
       // Past the provider's lag, and not every thread at once.
       const settled = () => again(5_000 + Math.random() * 10_000)
       /** The account the thread uses now, and whether it has room. */
       const look = async (state: State | undefined) => {
-        const order = await accounts.order(sessionID, integrationID).catch(() => [])
-        return { id: order[0], room: state && order[0] ? hasRoom(state, integrationID, order[0]) : undefined, order }
+        const order = await accounts.order(sessionID, integrationID).catch((): Order => ({ ids: [], pinned: false }))
+        const [id] = order.ids
+        return { id, room: state && id ? hasRoom(state, integrationID, id) : undefined, order }
       }
 
       let state = await read()
       let current = await look(state)
-      const refusedBy = (id: string | undefined) => !loginID || id === loginID
-      if (current.room && refusedBy(current.id)) {
+      // An account without a reading, such as an API key a person picked, is worth a try.
+      const hasMoved = ({ id, room }: typeof current, from = loginID) => !!id && !!from && id !== from && room !== false
+      if (current.room && !hasMoved(current)) {
         // Tally may not have read the account since it ran out.
-        state = await tally.refresh().catch(() => undefined)
+        latest = { at: now(), state: tally.refresh().catch(() => undefined) }
+        state = await latest.state
         current = await look(state)
       }
-      if (current.room !== false || !state) {
-        if (current.room && !refusedBy(current.id)) return 0
-        return before && from - before.to < SETTLE_MS ? settled() : undefined
-      }
-      if (attempt >= LAST_ATTEMPT) {
-        const reset = nextReset(state, integrationID, current.order)
-        return reset && again(Math.max(0, reset - now()) + SWITCH_MS + Math.random() * SWITCH_MS)
-      }
-      if (!before) return again(ANNOUNCED_MS)
-      while (!stopped && steps.get(sessionID) === step && now() - from < HOLD_MS) {
-        if ((await look(await read())).room) return settled()
+      if (hasMoved(current)) return 0
+      if (current.room !== false || !state) return before && from - before.to < SETTLE_MS ? settled() : undefined
+      // A signed-out account has no room either, but only usage comes back by itself.
+      const threshold = thresholdOf(state, integrationID)
+      if (!choices(state, integrationID, current.order).some(({ subscription }) => usedUp(subscription, threshold))) return undefined
+      const reset = nextReset(state, integrationID, current.order, true) ?? from + UNKNOWN_RESET_MS
+      if (attempt > FIRST_ATTEMPT)
+        return again(attempt < LAST_ATTEMPT ? ANNOUNCED_MS : Math.max(ANNOUNCED_MS, reset - from + SWITCH_MS))
+      // The reset ends the hold even if Tally can't be read by then.
+      while (!stopped && steps.get(sessionID) === step && now() < reset + SWITCH_MS) {
+        const next = await look(await read())
+        if (next.room || hasMoved(next, current.id)) break
         await sleep()
       }
-      return again(ANNOUNCED_MS)
+      return settled()
     },
 
     stop() {

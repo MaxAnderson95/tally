@@ -531,4 +531,10 @@ test("switches names both accounts, only for a provider whose account changed", 
   expect(switches(used, accountsUsed(after, { openai: "cred_home" }))).toEqual(["Switched from Work to Personal"])
   expect(switches(used, accountsUsed(before, {}))).toEqual(["Switched from Personal to Work"])
   expect(switches([], used)).toEqual([])
+  // The pinned account was removed, which leaves one.
+  const left = accountsUsed([{ ...before[0]!, connections: [work] }], { openai: "cred_home" })
+  expect(switches(used, left)).toEqual(["Switched from Personal to Work"])
+  expect(accountLines(left)).toEqual([])
+  const renewed = accountsUsed([{ ...before[0]!, connections: [work, { ...home, id: "cred_new" }] }], { openai: "cred_new" })
+  expect(switches(used, renewed)).toEqual([])
 })

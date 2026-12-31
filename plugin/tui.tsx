@@ -88,31 +88,33 @@ interface Used {
   integration: Pick<IntegrationInfo, "id" | "name">
   account: CredentialConnection
   pinned: boolean
+  /** Whether the provider has another account. */
+  hasOthers: boolean
 }
 
-/** The account a thread uses for every provider with at least two. */
+/** The account a thread uses for every provider with a saved one. */
 export function accountsUsed(
   integrations: readonly Pick<IntegrationInfo, "id" | "name" | "connections">[],
   pins: Readonly<Record<string, string>>,
 ): Used[] {
   return integrations.flatMap(({ id, name, connections }) => {
     const accounts = connections.filter((item) => item.type === "credential")
-    if (accounts.length < 2) return []
     const pinned = accounts.find((item) => item.id === pins[id])
     // The host lists the default connection first.
-    return [{ integration: { id, name }, account: pinned ?? accounts[0], pinned: !!pinned }]
+    const account = pinned ?? accounts[0]
+    return account ? [{ integration: { id, name }, account, pinned: !!pinned, hasOthers: accounts.length > 1 }] : []
   })
 }
 
-/** Sidebar lines naming those accounts. */
+/** Sidebar lines naming those accounts, where there is a choice. */
 export const accountLines = (used: Used[]): string[] =>
-  used.map(({ integration, account, pinned }) => `${integration.name} · ${account.label}${pinned ? " (this thread)" : ""}`)
+  used.filter(({ hasOthers }) => hasOthers).map(({ integration, account, pinned }) => `${integration.name} · ${account.label}${pinned ? " (this thread)" : ""}`)
 
-/** A sentence for every provider whose account changed. */
+/** A sentence for every provider whose account changed. A new sign-in to the same account keeps its label. */
 export const switches = (before: Used[], after: Used[]): string[] =>
   after.flatMap(({ integration, account }) => {
     const old = before.find((item) => item.integration.id === integration.id)?.account
-    return old && old.id !== account.id ? [`Switched from ${old.label} to ${account.label}`] : []
+    return old && old.label !== account.label ? [`Switched from ${old.label} to ${account.label}`] : []
   })
 
 function reason(error: unknown): string {

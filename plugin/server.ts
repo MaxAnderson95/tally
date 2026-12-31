@@ -46,6 +46,8 @@ const REFUSED = new Set([
   "provider.go-limit",
   "provider.go-access",
 ])
+// Refusals that a reset doesn't end.
+const STANDING = new Set(["provider.auth", "provider.go-access"])
 // Per-minute limits clear within a minute. A longer wait is a used-up plan window.
 const LONGEST_RATE_LIMIT_MS = 60_000
 
@@ -102,8 +104,7 @@ const setup: Setup = async (ctx) => {
       await accounts.fallBack(scope.sessionID, integrationID, pinned.connection.id)
     }
     const isDefault = !!active && carries(target, active.credential)
-    if (REPORTS_USAGE.has(integrationID))
-      sent.set(key, { integrationID, loginID: isDefault ? active.connection.id : undefined })
+    sent.set(key, { integrationID, loginID: isDefault ? active.connection.id : undefined })
     return isDefault ? swapCredential(target, active.credential, active.credential) : undefined
   }
 
@@ -115,8 +116,8 @@ const setup: Setup = async (ctx) => {
 
   const observe = (scope: RequestScope, windows: ObservedWindow[]) => {
     if (!windows.length) return
-    const loginID = sent.get(sentKey(scope.sessionID, scope.kind))?.loginID
-    if (loginID) report(loginID, windows)
+    const request = sent.get(sentKey(scope.sessionID, scope.kind))
+    if (request?.loginID && REPORTS_USAGE.has(request.integrationID)) report(request.loginID, windows)
   }
 
   await ctx.session.hook("http.request", async (evt) => {
@@ -145,7 +146,7 @@ const setup: Setup = async (ctx) => {
     const { sessionID, attempt } = evt
     const request = sent.get(sessionID)
     if (await movedOff(sessionID, sessionID)) evt.decision = { retry: true, delay: 0 }
-    else if (request && evt.error.type !== "provider.auth") {
+    else if (request && !STANDING.has(evt.error.type)) {
       const delay = await outage.hold({ sessionID, attempt, integrationID: request.integrationID, loginID: request.loginID })
       if (delay !== undefined) evt.decision = { retry: true, delay }
     }

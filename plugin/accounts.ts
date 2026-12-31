@@ -13,6 +13,15 @@ export interface Pinned {
   credential: Credential
 }
 
+/** The accounts a thread may use. */
+export interface Order {
+  /** The current one first, then the others the Tally server moves the thread between. */
+  ids: string[]
+  /** A pinned thread reaches the default account only when a request is refused. */
+  pinned: boolean
+  defaultID?: string
+}
+
 interface Pin {
   account?: string
   backups: string[]
@@ -32,7 +41,7 @@ const readPin = (metadata: Readonly<Record<string, unknown>> | undefined, integr
 })
 
 // How far above the threshold an account must be to return to it, as in the server's returnMargin.
-const RETURN_MARGIN = 5
+export const RETURN_MARGIN = 5
 
 /** An expected refusal, with a message written for the user. */
 export class Refused extends Error {}
@@ -46,8 +55,7 @@ export interface Accounts {
   list(sessionID: string): Promise<{ id: string; name: string; accounts: CredentialConnection[]; pinned?: string }[]>
   /** Pins the thread without backups, or removes its own pin with `null`. Resolves to a sentence for the user. */
   set(sessionID: string, integrationID: string, credentialID: string | null): Promise<string>
-  /** The accounts a thread may use: the current one first, then the others of its pin and the default one. */
-  order(sessionID: string, integrationID: string): Promise<string[]>
+  order(sessionID: string, integrationID: string): Promise<Order>
   /** The usable account a session is pinned to, after moving the thread past any that can't be used. */
   pinned(sessionID: string, integrationID: string): Promise<Pinned | undefined>
   /** The default account, when it is a saved one. */
@@ -246,8 +254,9 @@ export function createAccounts(ctx: Context, tally: Pick<Tally, "state" | "renew
     async order(sessionID, integrationID) {
       const pin = readPin((await holder(sessionID, integrationID)).metadata, integrationID)
       const { active } = await integration(integrationID)
-      const follows = active?.type === "credential" ? [active.id] : []
-      return [...new Set([...(pin.account ? [pin.account] : follows), ...pin.preferred, ...pin.backups, ...follows])]
+      const defaultID = active?.type === "credential" ? active.id : undefined
+      const ids = [pin.account ?? defaultID, ...pin.preferred, ...pin.backups].filter((id) => id !== undefined)
+      return { ids, pinned: !!pin.account, defaultID }
     },
 
     pinned,
