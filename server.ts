@@ -3,11 +3,12 @@
  * every saved login's token fresh, and gives the model Tally's tools.
  *
  * OpenCode resolves credentials per provider with no session input, so a pinned thread's requests are rewritten on
- * their way out (swap.ts). accounts.ts owns the pins, usage.ts what responses say, refresh.ts the tokens, and tools.ts the
- * tools; this file is wiring.
+ * their way out (swap.ts). accounts.ts owns the pins, outage.ts what a thread does without usage, usage.ts what
+ * responses say, refresh.ts the tokens, and tools.ts the tools; this file is wiring.
  */
 import { Plugin } from "@opencode/plugin"
 import { createAccounts, Refused } from "./accounts.ts"
+import { createOutage } from "./outage.ts"
 import {
   SessionAccountRpc,
   TallyRpc,
@@ -45,26 +46,24 @@ const REFUSED = new Set([
   "provider.go-limit",
   "provider.go-access",
 ])
+// Refusals that a reset doesn't end.
+const STANDING = new Set(["provider.auth", "provider.go-access"])
 // Per-minute limits clear within a minute. A longer wait is a used-up plan window.
 const LONGEST_RATE_LIMIT_MS = 60_000
 
 // Anthropic reports an API key without credit as an ordinary invalid request.
 const OUT_OF_CREDIT = /credit balance is too low/i
 
-/** Why a failure means the account can't serve requests, or undefined when it is some other failure. */
-export function refusal(error: { type: string; message?: string; retryAfterMs?: number }): string | undefined {
-  if (error.type === "provider.auth") return "was refused by the provider"
-  if (REFUSED.has(error.type)) return "is out of usage"
-  if (error.message && OUT_OF_CREDIT.test(error.message)) return "is out of credit"
-  if (error.type === "provider.rate-limit" && (error.retryAfterMs ?? 0) > LONGEST_RATE_LIMIT_MS)
-    return "is out of usage"
+/** Whether a failure means the account can't serve requests, as opposed to some other failure. */
+export function isRefusal(error: { type: string; message?: string; retryAfterMs?: number }): boolean {
+  if (REFUSED.has(error.type) || OUT_OF_CREDIT.test(error.message ?? "")) return true
+  return error.type === "provider.rate-limit" && (error.retryAfterMs ?? 0) > LONGEST_RATE_LIMIT_MS
 }
 
-function responseRefusal(response: Response): string | undefined {
-  if (response.status === 401) return refusal({ type: "provider.auth" })
-  if (response.status === 402) return refusal({ type: "provider.quota" })
-  if (response.status !== 429) return undefined
-  return refusal({
+function isRefusedResponse(response: Response): boolean {
+  if (response.status === 401 || response.status === 402) return true
+  if (response.status !== 429) return false
+  return isRefusal({
     type: "provider.rate-limit",
     retryAfterMs: Number(response.headers.get("retry-after") ?? 0) * 1000,
   })
@@ -76,6 +75,7 @@ const report = createReporter(tally)
 
 const setup: Setup = async (ctx) => {
   const accounts = createAccounts(ctx, tally)
+  const outage = createOutage(ctx, tally, accounts)
 
   // What each session last sent a request with. Requests that share a pin can fail together, and by the time the second
   // failure arrives the first one has already cleared the pin.
@@ -101,24 +101,23 @@ const setup: Setup = async (ctx) => {
         sent.set(key, { integrationID, pinned: pinned.connection, loginID: pinned.connection.id })
         return swapped
       }
-      await accounts.fallBack(scope.sessionID, integrationID, pinned.connection, "can't be used for this request")
+      await accounts.fallBack(scope.sessionID, integrationID, pinned.connection.id)
     }
     const isDefault = !!active && carries(target, active.credential)
-    if (REPORTS_USAGE.has(integrationID))
-      sent.set(key, { integrationID, loginID: isDefault ? active.connection.id : undefined })
+    sent.set(key, { integrationID, loginID: isDefault ? active.connection.id : undefined })
     return isDefault ? swapCredential(target, active.credential, active.credential) : undefined
   }
 
   /** Whether a refused request should be sent again because its thread has moved off the account that refused it. */
-  const movedOff = async (sessionID: string, key: string, reason: string) => {
+  const movedOff = async (sessionID: string, key: string) => {
     const request = sent.get(key)
-    return !!request?.pinned && accounts.fallBack(sessionID, request.integrationID, request.pinned, reason)
+    return !!request?.pinned && accounts.fallBack(sessionID, request.integrationID, request.pinned.id)
   }
 
   const observe = (scope: RequestScope, windows: ObservedWindow[]) => {
     if (!windows.length) return
-    const loginID = sent.get(sentKey(scope.sessionID, scope.kind))?.loginID
-    if (loginID) report(loginID, windows)
+    const request = sent.get(sentKey(scope.sessionID, scope.kind))
+    if (request?.loginID && REPORTS_USAGE.has(request.integrationID)) report(request.loginID, windows)
   }
 
   await ctx.session.hook("http.request", async (evt) => {
@@ -143,16 +142,25 @@ const setup: Setup = async (ctx) => {
 
   // Failures of replies and compaction reach this hook already classified, over HTTP and WebSocket alike.
   await ctx.session.hook("retry", async (evt) => {
-    const reason = refusal(evt.error)
-    if (reason && (await movedOff(evt.sessionID, evt.sessionID, reason))) evt.decision = { retry: true, delay: 0 }
+    if (!isRefusal(evt.error)) return
+    const { sessionID, attempt } = evt
+    const request = sent.get(sessionID)
+    if (await movedOff(sessionID, sessionID)) evt.decision = { retry: true, delay: 0 }
+    else if (request && !STANDING.has(evt.error.type)) {
+      const delay = await outage.hold({ sessionID, attempt, integrationID: request.integrationID, loginID: request.loginID })
+      if (delay !== undefined) evt.decision = { retry: true, delay }
+    }
+  })
+
+  await ctx.session.hook("experimental.step", async (evt) => {
+    evt.messages.push(...(await outage.notices(evt.sessionID, evt.first)))
   })
 
   // Side requests never reach the retry hook. Marking the refusal retryable lets the host send them again.
   await ctx.session.hook("http.response", async (evt) => {
     observe(evt, readHeaders(evt.response.headers))
     if (!isSideRequest(evt.kind)) return
-    const reason = responseRefusal(evt.response)
-    if (!reason || !(await movedOff(evt.sessionID, sentKey(evt.sessionID, evt.kind), reason))) return
+    if (!isRefusedResponse(evt.response) || !(await movedOff(evt.sessionID, sentKey(evt.sessionID, evt.kind)))) return
     const headers = new Headers(evt.response.headers)
     headers.delete("retry-after")
     headers.set("x-should-retry", "true")
@@ -190,7 +198,11 @@ const setup: Setup = async (ctx) => {
 
   await ctx.tool.transform((tools) => addTools(tools, tally, accounts))
 
-  return keepFresh(ctx)
+  const stop = keepFresh(ctx)
+  return () => {
+    outage.stop()
+    stop()
+  }
 }
 
 export default Plugin.define({ id: "tally", setup })
