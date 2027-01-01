@@ -37,7 +37,7 @@ The prompt footer shows the account this thread uses, with the account-wide wind
 When Tally or the plugin moves the open thread to another account, a short note says so: `Switched from Work 2 to Personal`. The agent isn't told. T3 Code has no place for such a note.
 
 - `/account` pins this thread to an account. Choose **Follow default** to unpin it. From the home screen it starts a new thread, so the first message already uses the chosen account.
-- `/machine-account` changes the default account on this or a linked machine. Pinned threads keep their account.
+- `/machine-account` changes the default account on this or a linked machine. Pinned threads keep their account. A change puts that provider's [failover](../docs/SERVER.md#failover) to sleep on that machine for two hours.
 
 ## Tools
 
@@ -74,7 +74,7 @@ Once a used-up account that the thread left has usage again, the Tally server mo
 
 ## When every account is out
 
-These cover every account a thread may use: its pin and backups, the default account, and the failover list if failover is on. API keys and paid extra usage don't count as usage left.
+These cover every account a thread may use: its pin and backups, the default account, and the failover list if failover is on. Accounts reachable only through sleeping failover count once it wakes. API keys and paid extra usage don't count as usage left.
 
 - **Nearly out:** when each one is at the failover threshold or below, the agent is told once per outage to finish its step, save its work, say so in one sentence and keep working. The message says when usage is back and also appears in OpenCode's transcript. Subagents don't get it. A thread whose account has extra usage or credits doesn't either, because it can go on; `overage-guard` asks about that one.
 - **Out:** a refused request waits instead of failing, so the thread and its subagents stay where they are. OpenCode and T3 Code show it as working. Within 15 seconds of the thread's account having usage again, through a reset, a switch or a new sign-in, the request goes out again after a pause of 5 to 15 seconds. At its next step the agent reads how long it waited.

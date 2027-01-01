@@ -58,6 +58,7 @@ export type ThreadPin = {
 export type FailoverSettings = { enabled: boolean; thresholdPercent: number; loginIds: string[] }
 export type Failover = FailoverSettings & {
   integration: string
+  sleepingUntil?: string | null
   nextLoginId: string | null
   last: { at: string; fromLoginId: string; toLoginId: string; reason: string } | null
   problem: Fault | null
@@ -179,6 +180,8 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 const segment = encodeURIComponent
 const subscriptionPath = (machineId: string, subscriptionId: string) =>
   `/machines/${segment(machineId)}/subscriptions/${segment(subscriptionId)}`
+const failoverPath = (machineId: string, integration: string) =>
+  `/machines/${segment(machineId)}/failover/${segment(integration)}`
 
 export const api = {
   refresh: () => request<State>('POST', '/refresh'),
@@ -190,7 +193,9 @@ export const api = {
   setMachineProfile: (machineId: string, profile: { name: string; icon: MachineIcon }) =>
     request<State>('PUT', `/machines/${segment(machineId)}/profile`, profile),
   setFailover: (machineId: string, integration: string, settings: FailoverSettings) =>
-    request<State>('PUT', `/machines/${segment(machineId)}/failover/${segment(integration)}`, settings),
+    request<State>('PUT', failoverPath(machineId, integration), settings),
+  wakeFailover: (machineId: string, integration: string) =>
+    request<State>('POST', `${failoverPath(machineId, integration)}/wake`),
   activity: (machineId: string) => request<Activity>('GET', `/machines/${segment(machineId)}/activity`),
   updateSubscription: (id: string, update: { color?: number; sameAs?: string }) =>
     request<State>('PATCH', `/subscriptions/${segment(id)}`, update),

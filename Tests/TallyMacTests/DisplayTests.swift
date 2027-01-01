@@ -218,13 +218,16 @@ struct WordTests {
 
     /// The server works out the next account; the summary only names it.
     @Test func failoverSummaryNamesTheServersChoice() throws {
-        func summary(enabled: Bool, next: String?) throws -> String {
+        func summary(enabled: Bool, next: String?, sleepingUntil: Date? = nil) throws -> String {
             var demo = try Demo()
-            demo.editRule("anthropic", on: "machine_laptop") { ($0["enabled"], $0["nextLoginId"]) = (enabled, next ?? NSNull()) }
+            demo.editRule("anthropic", on: "machine_laptop") {
+                ($0["enabled"], $0["nextLoginId"], $0["sleepingUntil"]) = (enabled, next ?? NSNull(), sleepingUntil?.ISO8601Format() ?? NSNull())
+            }
             let state = try demo.state()
-            return state.failoverSummary(.anthropic, on: state.machines[0])
+            return state.failoverSummary(.anthropic, on: state.machines[0], now: start)
         }
         #expect(try summary(enabled: false, next: nil) == "Failover off")
+        #expect(try summary(enabled: true, next: nil, sleepingUntil: at(120)) == "Failover sleeping until \(localTime(at(120), now: start))")
         #expect(try summary(enabled: true, next: nil) == "At 2%, no backup ready")
         #expect(try summary(enabled: true, next: "cred_side_laptop") == "At 2%, try Side project")
         #expect(try summary(enabled: true, next: "cred_api_laptop") == "At 2%, try Company API (API)")

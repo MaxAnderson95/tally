@@ -310,6 +310,30 @@ struct Chevron: View {
 
 // MARK: Controls
 
+struct WakeFailoverButton: View {
+    @Environment(Session.self) private var session
+    let machine: Machine
+    let rule: Failover
+    @State private var waking = false
+
+    var body: some View {
+        Button {
+            waking = true
+            Task {
+                await session.perform("Failover awake") { try await session.tally.wakeFailover(for: rule.integration, on: machine.id) }
+                waking = false
+            }
+        } label: {
+            ZStack {
+                Text("Wake now").opacity(waking ? 0 : 1)
+                Text("Waking…").opacity(waking ? 1 : 0)
+            }
+        }
+        .buttonStyle(.tally).disabled(waking || !session.canChangeFailover(on: machine))
+        .accessibilityLabel("Wake now for \(rule.integration.name) failover on \(machine.name)")
+    }
+}
+
 /// Buttons with a visible shape.
 struct TallyButtonStyle: ButtonStyle {
     enum Kind { case plain, primary, destructive, quiet }

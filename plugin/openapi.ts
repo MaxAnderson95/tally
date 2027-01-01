@@ -107,7 +107,7 @@ export interface paths {
         put?: never;
         /**
          * Make a login the active one on a machine
-         * @description Changes OpenCode's default account for the login's integration. Threads pinned to an account are unaffected.
+         * @description Changing OpenCode's default account puts enabled failover to sleep for two hours on this machine and integration. Choosing the active account again has no effect. Threads pinned to an account are unaffected.
          */
         post: operations["switchAccount"];
         delete?: never;
@@ -144,6 +144,26 @@ export interface paths {
         /** Set automatic switching for one integration on a machine */
         put: operations["setFailover"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v2/machines/{machineId}/failover/{integration}/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wake sleeping failover now without changing its settings
+         * @description Does nothing if failover is already awake or turned off.
+         */
+        post: operations["wakeFailover"];
         delete?: never;
         options?: never;
         head?: never;
@@ -610,7 +630,12 @@ export interface components {
             /** @description The accounts it may switch to, best first. After a switch it returns to a better one that has allowance again, but never leaves an account a person chose until that is used up. */
             loginIds: string[];
             integration: string;
-            /** @description The account it would switch to now. Null when failover is off, no listed account has allowance, or the active account is an API key. */
+            /**
+             * Format: date-time
+             * @description When failover wakes after a manual switch. Absent when awake or off.
+             */
+            sleepingUntil?: string | null;
+            /** @description The account it would switch to now. Null when failover is off or sleeping, no listed account has allowance, or the active account is an API key. */
             nextLoginId: string | null;
             last: components["schemas"]["FailoverSwitch"] | null;
             problem: components["schemas"]["Fault"] | null;
@@ -1058,6 +1083,22 @@ export interface operations {
                 "application/json": components["schemas"]["FailoverSettings"];
             };
         };
+        responses: {
+            200: components["responses"]["State"];
+            default: components["responses"]["Error"];
+        };
+    };
+    wakeFailover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                machineId: components["parameters"]["machineId"];
+                integration: components["parameters"]["integration"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             200: components["responses"]["State"];
             default: components["responses"]["Error"];

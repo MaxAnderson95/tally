@@ -150,7 +150,12 @@
   font-size: 1rem;
   margin-bottom: 3px;
 }
-.editor > label + label {
+.editor > .line > label {
+  align-self: stretch;
+  align-items: center;
+  cursor: pointer;
+}
+.editor > .line + label {
   border-block: 1px solid var(--edge);
   padding-block: 12px;
 }

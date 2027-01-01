@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -60,6 +61,26 @@ func switchAccount(ctx context.Context, cmd *cli.Command) error {
 		return fmt.Errorf("%d accounts on %s match %q: add --provider or use a login ID from `tally status --json`", len(found), m.Name, name)
 	}
 	return show(ctx, cmd, http.MethodPost, "/api/v2/machines/"+m.ID+"/active", api.SwitchRequest{LoginID: found[0].ID})
+}
+
+func wakeFailover(ctx context.Context, cmd *cli.Command) error {
+	if cmd.Args().Len() != 1 {
+		return errors.New("wake needs one provider ID")
+	}
+	s, err := state(ctx)
+	if err != nil {
+		return err
+	}
+	m, err := machine(s, cmd.String("machine"))
+	if err != nil {
+		return err
+	}
+	for _, rule := range m.Failover {
+		if rule.Integration == cmd.Args().First() {
+			return show(ctx, cmd, http.MethodPost, "/api/v2/machines/"+m.ID+"/failover/"+url.PathEscape(rule.Integration)+"/wake", nil)
+		}
+	}
+	return fmt.Errorf("no provider %q on %s", cmd.Args().First(), m.Name)
 }
 
 func unlink(ctx context.Context, cmd *cli.Command) error {

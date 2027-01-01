@@ -193,6 +193,17 @@ describe("tools", () => {
     expect(await run("tally_set_default_account", { account: "Work", machine: "attic" })).toContain("No machine is called")
   })
 
+  test("reports sleeping failover after a switch and in usage", async () => {
+    const state = fixture()
+    state.machines[1].failover.push({
+      enabled: true, integration: "anthropic", loginIds: ["mac_home"], thresholdPercent: 2,
+      sleepingUntil: new Date(NOW + 7_200_000).toISOString(), nextLoginId: null, last: null, problem: null,
+    })
+    const run = tools({ ...stub().tally, state: async () => state, activate: async () => state })
+    expect(await run("tally_set_default_account", { account: "Work" })).toContain("Failover sleeping until ")
+    expect(await run("tally_usage")).toContain("anthropic: Failover sleeping until ")
+  })
+
   test("finds a machine by its chosen or default name, and asks when two share one", async () => {
     const { tally, calls } = stub()
     await tools(tally)("tally_set_default_account", { account: "Work", machine: "guhost01" })

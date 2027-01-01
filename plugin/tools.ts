@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
 import { Refused, type Accounts } from "./accounts.ts"
-import { pinsText, statusText, subscriptionOf } from "./display.ts"
+import { pinsText, sleepSummary, statusText, subscriptionOf } from "./display.ts"
 import { TallyError, type Login, type Machine, type State, type Tally } from "./tally.ts"
 
 type ToolEditor = Parameters<Parameters<Parameters<Plugin.Plugin["setup"]>[0]["tool"]["transform"]>[0]>[0]
@@ -12,7 +12,9 @@ export async function activate(tally: Tally, machineID: string, loginID: string)
   const state = await tally.activate(machineID, loginID)
   const machine = state.machines.find(({ id }) => id === machineID)
   const login = machine?.logins.find(({ id }) => id === loginID)
-  return `${machine?.name ?? machineID} uses the ${login?.integration ?? "chosen"} account "${login?.label ?? loginID}" by default. Threads pinned to an account are unchanged.`
+  const until = machine?.failover.find((rule) => rule.integration === login?.integration)?.sleepingUntil
+  const note = until ? ` ${sleepSummary(until)}.` : ""
+  return `${machine?.name ?? machineID} uses the ${login?.integration ?? "chosen"} account "${login?.label ?? loginID}" by default.${note} Threads pinned to an account are unchanged.`
 }
 
 const list = (logins: Login[]) =>
@@ -196,7 +198,7 @@ export function addTools(tools: ToolEditor, tally: Tally, accounts: Accounts) {
 
   tools.add({
     name: "tally_set_default_account",
-    description: `Change a machine's default account for a provider, which every thread there without a pin uses. ${PERMISSION}`,
+    description: `Change a machine's default account for a provider, which every thread there without a pin uses. A change puts that provider's failover to sleep for two hours on that machine. ${PERMISSION}`,
     input: {
       type: "object",
       properties: { account, provider, machine: text("Machine name. Defaults to this machine.") },

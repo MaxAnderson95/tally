@@ -115,6 +115,11 @@ func render(w io.Writer, state api.State) error {
 		if m.OpenCode.Error != nil {
 			notes = append(notes, m.Name+": "+m.OpenCode.Error.Message)
 		}
+		for _, rule := range m.Failover {
+			if rule.SleepingUntil != nil {
+				notes = append(notes, fmt.Sprintf("%s, %s: Failover sleeping until %s.", m.Name, rule.Integration, rule.SleepingUntil.Local().Format("3:04 PM MST")))
+			}
+		}
 		for _, l := range m.Logins {
 			if l.Notice != nil {
 				notes = append(notes, *l.Notice)

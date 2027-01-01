@@ -361,16 +361,35 @@ func (f *Fleet) Switch(ctx context.Context, loginID string) error {
 	f.switching.Lock()
 	defer f.switching.Unlock()
 	f.logins.Reload(ctx)
-	i := slices.IndexFunc(f.logins.Logins(), func(l collector.Login) bool { return l.ID == loginID })
+	logins := f.logins.Logins()
+	i := slices.IndexFunc(logins, func(l collector.Login) bool { return l.ID == loginID })
 	if i < 0 {
 		return &api.Fault{Code: "not_found", Message: "This machine has no such login."}
 	}
-	if f.logins.Logins()[i].Active {
+	if logins[i].Active {
 		return nil
 	}
+	if err := f.activate(ctx, loginID); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if rule := f.failover[logins[i].Integration]; rule != nil {
+		rule.manualSwitch(loginID, f.cfg.Now())
+		// The account already changed. Keep it protected even if the save fails.
+		return f.save("failover", f.failover)
+	}
+	return nil
+}
+
+// activate runs under switching. OpenCode can switch without its answer arriving.
+func (f *Fleet) activate(ctx context.Context, loginID string) error {
 	err := opencode.Activate(ctx, f.cfg.Service, loginID)
 	f.logins.Reload(ctx)
 	f.changed()
+	if err != nil && slices.ContainsFunc(f.logins.Logins(), func(l collector.Login) bool { return l.ID == loginID && l.Active }) {
+		return nil
+	}
 	return err
 }
 

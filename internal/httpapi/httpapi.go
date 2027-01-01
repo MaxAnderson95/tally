@@ -128,6 +128,9 @@ func (s *server) machineRoutes() http.Handler {
 	routes.HandleFunc("PUT "+prefix+"failover/{integration}", command(func(r *http.Request, body api.FailoverSettings) error {
 		return f.SetFailover(r.PathValue("integration"), body)
 	}))
+	routes.HandleFunc("POST "+prefix+"failover/{integration}/wake", func(w http.ResponseWriter, r *http.Request) {
+		done(w, f.WakeFailover(r.PathValue("integration")))
+	})
 	routes.HandleFunc("GET "+prefix+"thread-pins", func(w http.ResponseWriter, r *http.Request) {
 		answer(w)(f.ThreadPins(r.Context()))
 	})

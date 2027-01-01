@@ -167,6 +167,20 @@ struct CommandTests {
         #expect(proxy?.status == 502)
     }
 
+    @Test func wakesOneMachinesFailoverWithoutSendingSettings() async throws {
+        let harness = try Harness { _, exchange in
+            #expect(exchange.request.httpBody == nil && exchange.request.httpBodyStream == nil)
+            exchange.respond(200, state(at: 5))
+        }
+        defer { harness.cleanUp() }
+        let tally = harness.tally()
+        try await tally.wakeFailover(for: .openCodeGo, on: "machine_1")
+        let request = try #require(harness.server.requests.first)
+        #expect(request.method == "POST")
+        #expect(request.path == "machines/machine_1/failover/opencode-go/wake")
+        #expect(tally.state?.pins == ["second-5"])
+    }
+
     @Test func namesAMachineAndReadsItsPinnedThreads() async throws {
         let harness = try Harness { _, exchange in exchange.respond(200, state(at: 5)) }
         defer { harness.cleanUp() }

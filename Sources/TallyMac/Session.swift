@@ -51,6 +51,7 @@ final class Session {
     var isReadOnly: Bool { tally.access == .read }
     /// Whether commands must wait or are not allowed.
     var isLocked: Bool { !tally.canChange || isBusy }
+    func canChangeFailover(on machine: Machine) -> Bool { !isLocked && !machine.isOffline && machine.openCode.error == nil }
 
     /// Moves the clock and counts down the notice. Never returns.
     func run() async {

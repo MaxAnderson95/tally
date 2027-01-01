@@ -402,6 +402,181 @@ func TestFailoverSwitchesOnlyToListedAccountsWithAllowance(t *testing.T) {
 	}
 }
 
+func TestManualSwitchSleepsUntilTwoHoursAfterTheLastChange(t *testing.T) {
+	p := newProviders()
+	m := newMachine(t, "a", p)
+	p.set("main", "10")
+	p.set("low", "99")
+	m.oauth("main", "main", true)
+	m.oauth("low", "low", false)
+	m.Refresh(t.Context())
+	rule := api.FailoverSettings{Enabled: true, ThresholdPercent: 2, LoginIDs: []string{"main"}}
+	if err := m.SetFailover("anthropic", rule); err != nil {
+		t.Fatal(err)
+	}
+	switchTo := func(id string) api.Failover {
+		t.Helper()
+		if err := m.Switch(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		return m.Snapshot().Machines[0].Failover[0]
+	}
+	if switchTo("main").SleepingUntil != nil {
+		t.Fatal("selecting the active account put failover to sleep")
+	}
+	if m.Switch(t.Context(), "missing") == nil || m.Snapshot().Machines[0].Failover[0].SleepingUntil != nil {
+		t.Fatal("a failed switch put failover to sleep")
+	}
+	first := switchTo("low")
+	if !first.Enabled || first.SleepingUntil == nil || first.NextLoginID != nil || first.Problem != nil {
+		t.Fatalf("after manual switch: %+v", first)
+	}
+	m.pass(time.Hour)
+	if again := switchTo("low"); again.SleepingUntil == nil || !again.SleepingUntil.Equal(*first.SleepingUntil) {
+		t.Fatal("selecting the same account extended sleep")
+	}
+	switchTo("main")
+	last := switchTo("low")
+	if last.SleepingUntil == nil || last.SleepingUntil.Sub(*first.SleepingUntil) < time.Hour {
+		t.Fatal("a new switch did not restart sleep")
+	}
+	m.stop()
+	m.start(p)
+	m.pass(119 * time.Minute)
+	s := m.eventually("reloaded", func(s api.State) bool { return m.Ready() && len(s.Machines[0].Failover) > 0 })
+	if got := s.Machines[0].Failover[0]; active(s, m.id) != "low" || got.SleepingUntil == nil || !got.SleepingUntil.Equal(*last.SleepingUntil) {
+		t.Fatalf("after restart: %+v", got)
+	}
+	m.pass(time.Minute)
+	s = m.eventually("automatic switch after sleep", func(s api.State) bool {
+		return active(s, m.id) == "main" && s.Machines[0].Failover[0].Last != nil
+	})
+	if got := s.Machines[0].Failover[0]; got.SleepingUntil != nil || got.Last.FromLoginID != "low" {
+		t.Fatalf("after automatic switch: %+v", got)
+	}
+}
+
+func TestManualSwitchWinsDuringFailoverCheck(t *testing.T) {
+	p := newProviders()
+	m := newMachine(t, "a", p)
+	for _, name := range []string{"main", "low", "spare"} {
+		p.set(name, "99")
+		m.oauth(name, name, name == "main")
+	}
+	p.set("spare", "10")
+	m.Refresh(t.Context())
+	checking, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	p.Handle(usageRoute, func(r *http.Request) (int, string) {
+		close(checking)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+		return 200, `{"five_hour":{"utilization":10,"resets_at":null}}`
+	})
+	m.ahead.Add(int64(70 * time.Second))
+	if err := m.SetFailover("anthropic", api.FailoverSettings{Enabled: true, ThresholdPercent: 2, LoginIDs: []string{"spare"}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-checking:
+	case <-time.After(5 * time.Second):
+		t.Fatal("failover did not check the spare account")
+	}
+	if err := m.Switch(t.Context(), "low"); err != nil {
+		t.Fatal(err)
+	}
+	changes, stop := m.Watch()
+	defer stop()
+	unblock()
+	select {
+	case <-changes:
+	case <-time.After(5 * time.Second):
+		t.Fatal("failover did not finish")
+	}
+	s := m.Snapshot()
+	if got := s.Machines[0].Failover[0]; active(s, m.id) != "low" || got.Last != nil || got.SleepingUntil == nil {
+		t.Fatalf("stale failover overrode manual selection: %+v", got)
+	}
+}
+
+func TestWakeFailoverOnLinkedMachineKeepsSettings(t *testing.T) {
+	a, b, _ := pair(t)
+	openAI(b)
+	b.Refresh(t.Context())
+	rule := api.FailoverSettings{Enabled: true, ThresholdPercent: 2, LoginIDs: []string{"b-only"}}
+	if err := b.SetFailover("anthropic", rule); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.SetFailover("openai", api.FailoverSettings{Enabled: true, ThresholdPercent: 3}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(path, body string) api.Failover {
+		t.Helper()
+		status, answer := a.call("POST", "/api/v2/machines/machine_b/"+path, "owner-token-0123456789", body)
+		var s api.State
+		if status != 200 || json.Unmarshal([]byte(answer), &s) != nil {
+			t.Fatalf("%s: %d %s", path, status, answer)
+		}
+		if s.Machines[0].Failover[0].SleepingUntil != nil || s.Machines[1].Failover[1].SleepingUntil != nil {
+			t.Fatal("sleep affected another machine or provider")
+		}
+		return s.Machines[1].Failover[0]
+	}
+	before := call("active", `{"loginId":"b-shared"}`)
+	if before.SleepingUntil == nil || before.NextLoginID != nil {
+		t.Fatalf("linked switch: %+v", before)
+	}
+	rule.ThresholdPercent = 7
+	if err := b.SetFailover("anthropic", rule); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.Snapshot().Machines[0].Failover[0]; got.SleepingUntil == nil || !got.SleepingUntil.Equal(*before.SleepingUntil) {
+		t.Fatal("editing the threshold ended sleep")
+	}
+	for range 2 {
+		got := call("failover/anthropic/wake", "")
+		if !got.Enabled || got.SleepingUntil != nil || got.ThresholdPercent != 7 || got.NextLoginID == nil || *got.NextLoginID != "b-only" {
+			t.Fatalf("after waking: %+v", got)
+		}
+	}
+}
+
+func TestOpenCodeSwitchSleepsUntilWoken(t *testing.T) {
+	p := newProviders()
+	m := newMachine(t, "a", p)
+	p.set("main", "10")
+	p.set("low", "99")
+	m.oauth("main", "main", true)
+	m.oauth("low", "low", false)
+	m.Refresh(t.Context())
+	rule := api.FailoverSettings{Enabled: true, ThresholdPercent: 2, LoginIDs: []string{"main"}}
+	if err := m.SetFailover("anthropic", rule); err != nil {
+		t.Fatal(err)
+	}
+	m.db.Exec("UPDATE credential SET active = (id = 'low')")
+	m.Refresh(t.Context())
+	m.eventually("sleeping", func(s api.State) bool {
+		return active(s, m.id) == "low" && s.Machines[0].Failover[0].SleepingUntil != nil
+	})
+	if err := m.WakeFailover("anthropic"); err != nil {
+		t.Fatal(err)
+	}
+	m.eventually("switched immediately", func(s api.State) bool { return active(s, m.id) == "main" })
+	rule.Enabled = false
+	if err := m.SetFailover("anthropic", rule); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Switch(t.Context(), "low"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Snapshot().Machines[0].Failover[0]; got.Enabled || got.SleepingUntil != nil {
+		t.Fatalf("disabled failover: %+v", got)
+	}
+}
+
 func openAI(m *machine) {
 	m.db.Add("chatgpt", "openai", "chatgpt", true, map[string]any{"type": "oauth", "methodID": "m", "refresh": "r", "expires": 0,
 		"access": "h.eyJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF91c2VyX2lkIjoidSJ9fQ.s", "metadata": map[string]any{"accountID": "workspace"}})
@@ -781,6 +956,7 @@ func TestFailoverLeavesOnlyAKeyItChose(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	_ = m.Switch(t.Context(), "key")
 	p.set("spare", "10")
+	m.ahead.Add(int64(2 * time.Hour)) // the manual choice must still hold once failover wakes
 	later()
 	time.Sleep(200 * time.Millisecond)
 	if got := active(m.Snapshot(), m.id); got != "key" {

@@ -84,7 +84,9 @@ type FailoverSettings struct {
 type Failover struct {
 	Integration string `json:"integration"`
 	FailoverSettings
-	// NextLoginID is where failover would go now. Nil when it is off, nothing
+	// SleepingUntil is when enabled failover wakes after a manual switch.
+	SleepingUntil *time.Time `json:"sleepingUntil,omitempty"`
+	// NextLoginID is where failover would go now. Nil when it is off or sleeping, nothing
 	// listed has allowance, or the active account is an API key.
 	NextLoginID *string         `json:"nextLoginId"`
 	Last        *FailoverSwitch `json:"last"`

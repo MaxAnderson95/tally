@@ -1,4 +1,5 @@
-import type { Integration, Login, Subscription } from "./api";
+import type { Integration, Login, Machine, Subscription } from "./api";
+import { localTime } from "./quota";
 
 export const provider: Record<Integration, string> = {
   anthropic: "Claude",
@@ -8,6 +9,15 @@ export const provider: Record<Integration, string> = {
   xai: "Grok",
 };
 export const integrations = Object.keys(provider) as Integration[];
+
+export function failoverFor(m: Pick<Machine, "failover">, p: Integration, now: number) {
+  const saved = m.failover.find((f) => f.integration === p);
+  const sleep =
+    saved?.enabled && saved.sleepingUntil
+      ? `Failover sleeping until ${localTime(saved.sleepingUntil, now)}`
+      : undefined;
+  return { saved, sleep };
+}
 
 // Console subscriptions and Go keys report the same provider. Switching and
 // failover operate on the login integration, even when the quota is shared.

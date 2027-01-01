@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useId, useState, useRef } from "react";
 import {
   api,
   type Access,
@@ -7,15 +7,16 @@ import {
   type MachineIcon,
   type Integration,
 } from "./api";
-import { Age, Icon, Modal, exact, useSession } from "./ui";
-import { Mark, Name } from "./Accounts";
-import { connection, integrations } from "./connections";
+import { Age, Icon, Modal, canReachOpenCode, exact, useSession } from "./ui";
+import { Mark, Name, WakeFailover } from "./Accounts";
+import { connection, failoverFor, integrations } from "./connections";
 import { localTime } from "./quota";
 import "./machines.css";
 
 function Rule({ m, p }: { m: Machine; p: Integration }) {
   const { state, locked, run, now } = useSession();
-  const saved = m.failover.find((f) => f.integration === p);
+  const { saved, sleep } = failoverFor(m, p, now);
+  const switchId = useId();
   const last = saved?.last;
   const [ids, order] = useState(saved?.loginIds ?? []);
   const [on, toggle] = useState(saved?.enabled ?? false);
@@ -28,21 +29,23 @@ function Rule({ m, p }: { m: Machine; p: Integration }) {
   const active = logins.find((l) => l.active);
   const account = state.subscriptions.find((s) => s.id === active?.subscriptionId);
   const next = logins.find((l) => l.id === saved?.nextLoginId);
-  const summary = !saved?.enabled
-    ? "Failover off"
-    : !active
-      ? "No active account"
-      : account?.kind === "api_key"
-        ? "Failover on"
-        : next
-          ? `At ${saved.thresholdPercent}%, try ${next.label}${key(next.id) ? " (API)" : ""}`
-          : `At ${saved.thresholdPercent}%, no backup ready`;
+  const summary =
+    sleep ??
+    (!saved?.enabled
+      ? "Failover off"
+      : !active
+        ? "No active account"
+        : account?.kind === "api_key"
+          ? "Failover on"
+          : next
+            ? `At ${saved.thresholdPercent}%, try ${next.label}${key(next.id) ? " (API)" : ""}`
+            : `At ${saved.thresholdPercent}%, no backup ready`);
   const noTarget = saved?.problem?.code === "failover_no_target";
   const dirty =
     on !== (saved?.enabled ?? false) ||
     limit !== String(saved?.thresholdPercent ?? 2) ||
     JSON.stringify(ids) !== JSON.stringify(saved?.loginIds ?? []);
-  const disabled = locked || m.connection === "offline" || !!m.openCode.error;
+  const disabled = locked || !canReachOpenCode(m);
   const drag = useRef<{ start: number; top: number; centers: number[] } | null>(null);
   function move(i: number, j: number) {
     const a = [...ids];
@@ -73,11 +76,11 @@ function Rule({ m, p }: { m: Machine; p: Integration }) {
                 <Icon name="alert" size={15} />{" "}
                 {active?.needsSignIn ? "Signed out" : noTarget ? "No backup ready" : "Switch failed"}
               </span>
-              {!active?.needsSignIn && !noTarget && <small>{summary}</small>}
+              {(sleep || (!active?.needsSignIn && !noTarget)) && <small>{summary}</small>}
             </>
           ) : (
             <>
-              <span className="saved">{summary}</span>
+              <span className={sleep ? undefined : "saved"}>{summary}</span>
               {dirty && <span className="draft">Unsaved</span>}
             </>
           )}
@@ -109,15 +112,19 @@ function Rule({ m, p }: { m: Machine; p: Integration }) {
             <p>{last.reason}</p>
           </div>
         )}
-        <label className="line">
-          Automatic failover
+        <div className="line">
+          <label className="grow" htmlFor={switchId}>
+            Automatic failover
+          </label>
+          {sleep && <WakeFailover m={m} p={p} />}
           <input
+            id={switchId}
             type="checkbox"
             checked={on}
             disabled={disabled}
             onChange={(e) => toggle(e.target.checked)}
           />
-        </label>
+        </div>
         <label className="line">
           <span>
             Switch at<small>0 to 50% left</small>

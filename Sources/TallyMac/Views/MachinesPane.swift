@@ -136,7 +136,7 @@ private struct Rule: View {
 
     private var id: Slot.ID { Slot.ID(machine: machine.id, integration: integration) }
     private var isOpen: Bool { navigator.openRules.contains(id) }
-    private var rule: Failover? { machine.failover.first { $0.integration == integration } }
+    private var rule: Failover? { machine.failoverRule(for: integration) }
     private var logins: [Login] { machine.logins.filter { $0.integration == integration } }
     private func isKey(_ id: Login.ID) -> Bool { logins.first { $0.id == id }.flatMap { state.subscription($0.subscriptionId) }?.isKey == true }
     private func name(_ id: Login.ID) -> String { logins.first { $0.id == id }?.label ?? "Missing login" }
@@ -169,28 +169,34 @@ private struct Rule: View {
     }
 
     @ViewBuilder private func status(needsSignIn: Bool, isUnsaved: Bool) -> some View {
+        let summary = state.failoverSummary(integration, on: machine, now: session.now)
         if needsSignIn || rule?.problem != nil {
             let hasNoTarget = rule?.problem?.code.rawValue == "failover_no_target"
             VStack(alignment: .trailing, spacing: 1) {
                 Label(needsSignIn ? "Signed out" : hasNoTarget ? "No backup ready" : "Switch failed", systemImage: Theme.Symbol.alert).face(Theme.smallStrong, Theme.warning)
-                if !needsSignIn, !hasNoTarget { Text(state.failoverSummary(integration, on: machine)).face(Theme.small, Theme.secondary) }
+                if rule?.isSleeping == true || (!needsSignIn && !hasNoTarget) { Note(summary) }
             }
         } else if isUnsaved {
-            Text("Unsaved").face(Theme.small, Theme.secondary)
+            VStack(alignment: .trailing, spacing: 1) {
+                if rule?.isSleeping == true { Note(summary) }
+                Note("Unsaved")
+            }
         } else {
             let isOn = rule?.settings.enabled == true
-            Text(state.failoverSummary(integration, on: machine)).face(isOn ? Theme.smallStrong : Theme.small, isOn ? Theme.accent : Theme.secondary)
+            Note(summary, isOn ? Theme.accent : Theme.secondary, face: isOn ? Theme.smallStrong : Theme.small)
         }
     }
 
     private func editor(_ draft: Binding<Draft>, saved: Draft, active: Login?) -> some View {
         let value = draft.wrappedValue
-        let isLocked = session.isLocked || machine.isOffline || machine.openCode.error != nil
         return VStack(alignment: .leading, spacing: 10) {
             if let problem = rule?.problem { Advice(problem.message) }
             if let active, let notice = active.notice { Advice(notice, active.needsSignIn ? Theme.warning : Theme.risk) }
             if let last = rule?.last { history(last) }
-            SettingRow("Automatic failover") { Switch("Automatic failover", isOn: draft.isOn) }
+            SettingRow("Automatic failover") {
+                if let rule, rule.isSleeping { WakeFailoverButton(machine: machine, rule: rule) }
+                Switch("Automatic failover", isOn: draft.isOn)
+            }
             Hairline()
             SettingRow("Switch at", note: "0 to 50% left") {
                 HStack(spacing: 6) {
@@ -226,7 +232,7 @@ private struct Rule: View {
             }
             .buttonStyle(.tally(.primary)).frame(maxWidth: .infinity, alignment: .trailing).disabled(value == saved || value.threshold == nil || value.isOn && value.order.isEmpty)
         }
-        .disabled(isLocked).padding(14).background(Theme.raised)
+        .disabled(!session.canChangeFailover(on: machine)).padding(14).background(Theme.raised)
     }
 
     private func history(_ last: Failover.Switch) -> some View {
