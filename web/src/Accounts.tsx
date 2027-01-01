@@ -7,8 +7,8 @@ import {
   type Integration,
   type State,
 } from "./api";
-import { Age, Icon, Modal, logins, money, usable, useSession } from "./ui";
-import { accountSource, connection, integrations, subtitle } from "./connections";
+import { Age, Icon, Modal, canReachOpenCode, logins, money, usable, useSession } from "./ui";
+import { accountSource, connection, failoverFor, integrations, subtitle } from "./connections";
 import { activeHours, groupPins } from "./threadPins";
 import {
   issue as issueOf,
@@ -353,6 +353,26 @@ function Switch({
 function slot(m: Machine, p: Integration) {
   return `active-${m.id}-${p}`;
 }
+export function WakeFailover({ m, p }: Place) {
+  const { locked, run } = useSession();
+  const [waking, setWaking] = useState(false);
+  return (
+    <button
+      className="wake"
+      aria-label={`Wake now for ${connection(p)} failover on ${m.name}`}
+      aria-busy={waking}
+      disabled={locked || !canReachOpenCode(m)}
+      onClick={async () => {
+        setWaking(true);
+        await run(() => api.wakeFailover(m.id, p), "Failover awake");
+        setWaking(false);
+      }}
+    >
+      <span>Wake now</span>
+      {waking && <span>Waking…</span>}
+    </button>
+  );
+}
 function UseAnother({ m, p, current, urgent, choose }: Row & { choose: () => void }) {
   return (
     <button
@@ -371,6 +391,8 @@ function Active({
   ...row
 }: Row & { choose: () => void; open: (id: string) => void }) {
   const { m, p, current, others } = row;
+  const { now } = useSession();
+  const { sleep } = failoverFor(m, p, now);
   const ref = useRef<HTMLButtonElement>(null);
   const previous = useRef(current?.l.id);
   useLayoutEffect(() => {
@@ -407,6 +429,12 @@ function Active({
       <div className="slot-foot">
         <Facts s={s} home />
         {others.length > 0 && <UseAnother {...row} choose={choose} />}
+        {sleep && (
+          <div className="line">
+            <small>{sleep}</small>
+            <WakeFailover m={m} p={p} />
+          </div>
+        )}
       </div>
     </div>
   );

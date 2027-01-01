@@ -5,10 +5,10 @@ Never attempt to use Max's real reset credits without his explicit permission fo
 ## Product rules
 
 - An API key is an account like any other, without quota windows. It bills per token, so a person confirms switching to one, and failover uses one only when it is on the list.
-- Failover is off by default. It goes only to listed accounts, never moves a thread pinned to an account, and does nothing when every listed account is low. After its own switch it returns to a better listed subscription once that has allowance again. This is not a setting. It leaves an account a person chose only when that is used up.
+- Failover is off by default. It goes only to listed accounts, never moves a thread pinned to an account, and does nothing when every listed account is low. After its own switch it returns to a better listed subscription once that has allowance again. A manual change of default puts enabled failover to sleep for two hours on that machine and provider, until the deadline or Wake now. Once awake it leaves a person's choice only when used up or signed out.
 - A used-up account's pinned threads move to their first backup with allowance, and return to a better account of the pin after its reset. Without a backup they stay, except that they leave an account that bills beyond its plan and follow the active one until the pin has allowance again.
 - The agent never hears about an account switch. It hears once per outage, on the root session, when every account its thread may use is nearly out. A refused request then waits for usage in place: Tally never starts a thread.
-- Each machine judges its own logins. Only a provider's refusal on that machine makes one signed out, never a failed connection, a rate limit or another machine's reading. Failover and pins leave a signed-out login and never pick one.
+- Each machine judges its own logins. Only a provider's refusal on that machine makes one signed out, never a failed connection, a rate limit or another machine's reading. Awake failover and pins leave a signed-out login and never pick one.
 - Only a person can spend a banked reset, one confirmation per credit.
 - The server opens OpenCode's database read-only, never refreshes a token, and changes accounts and thread pins through OpenCode's own service.
 - Tally's OpenCode plugin (`plugin/`) applies thread pins to requests and keeps every saved login's token fresh by asking OpenCode to refresh it. It replaces the `session-account`, `token-refresh` and `active-provider-account` plugins, and answers the calls of the first.

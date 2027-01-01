@@ -126,6 +126,16 @@ struct LiveTests {
             #expect(stage.spoken.contains { $0.contains("At 2%, try Side project") })
             await stage.type("80", into: "Switch at, percent left")
             #expect(stage.spoken.contains("Enter a number from 0 to 50."))
+
+            try await stage.tally.activate("cred_side_laptop", on: laptop)
+            let wake = "Wake now for Claude failover on Laptop"
+            await stage.wait("sleeping failover") { stage.canPress(wake) }
+            #expect(stage.spoken.contains { $0.contains("Failover sleeping until ") })
+            await stage.press(wake)
+            await stage.wait("failover to wake") { !stage.spoken.contains(wake) }
+            let awake = try #require(stage.session.state?.machine(laptop)?.failoverRule(for: .anthropic))
+            #expect(awake.sleepingUntil == nil && awake.settings == rule.settings)
+            #expect(stage.spoken.contains("Enter a number from 0 to 50."))
         }
     }
 

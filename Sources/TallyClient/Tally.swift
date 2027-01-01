@@ -175,6 +175,10 @@ public final class Tally {
         try await change("PUT", "machines", machine, "failover", integration.rawValue, body: settings)
     }
 
+    public func wakeFailover(for integration: Integration, on machine: Machine.ID) async throws {
+        try await change("POST", "machines", machine, "failover", integration.rawValue, "wake")
+    }
+
     public func setColor(_ color: Int, of subscription: Subscription.ID) async throws {
         try await change("PATCH", "subscriptions", subscription, body: ["color": color])
     }

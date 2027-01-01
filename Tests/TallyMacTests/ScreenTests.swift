@@ -152,6 +152,17 @@ struct Shots {
         } _: { stage, dark in await stage.showPopover(dark: dark) }
     }
 
+    @Test func sleepingFailover() async throws {
+        try await shoot("popover-failover-sleeping", { $0.sleepFailover() }) { stage, dark in
+            await stage.showPopover(dark: dark)
+        }
+        try await shoot("settings-failover-sleeping", { $0.sleepFailover() }) { stage, dark in
+            stage.settings.pane = .machines
+            stage.settings.openRules = [.init(machine: laptop, integration: .anthropic)]
+            await stage.showSettings(size: small, dark: dark)
+        }
+    }
+
     @Test func popoverPages() async throws {
         try await shoot("popover-chooser") { stage, dark in
             stage.popover.open(.chooser(.init(machine: laptop, integration: .anthropic)))

@@ -64,6 +64,19 @@ button.account-row {
 .slot-foot:has(> .facts:only-child:empty) {
   display: none;
 }
+.slot-foot > .line {
+  flex-basis: 100%;
+}
+.wake {
+  display: grid;
+  flex: none;
+}
+.wake span {
+  grid-area: 1 / 1;
+}
+.wake[aria-busy="true"] span:first-child {
+  visibility: hidden;
+}
 .another {
   flex: none;
   margin-left: auto;

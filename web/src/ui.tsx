@@ -18,8 +18,8 @@ export const Session = createContext<{
 export const useSession = () => useContext(Session)!;
 export const logins = (machines: Machine[], id: string) =>
   machines.flatMap((m) => m.logins.filter((l) => l.subscriptionId === id).map((l) => ({ m, l })));
-export const usable = (m: Machine, l: Login) =>
-  m.connection !== "offline" && !m.openCode.error && !l.needsSignIn;
+export const canReachOpenCode = (m: Machine) => m.connection !== "offline" && !m.openCode.error;
+export const usable = (m: Machine, l: Login) => canReachOpenCode(m) && !l.needsSignIn;
 export const exact = (v: string | null) =>
   v
     ? new Date(v).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })

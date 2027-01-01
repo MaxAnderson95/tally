@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/MaxAnderson95/tally/api"
-	"github.com/MaxAnderson95/tally/internal/collector"
 )
 
 const (
-	defaultThreshold = 2
+	defaultThreshold  = 2
+	manualSwitchSleep = 2 * time.Hour
 	// failoverPause keeps a failed or fresh switch from repeating at once.
 	failoverPause = time.Minute
 	// returnMargin is how far above the threshold an account must be before
@@ -24,13 +24,31 @@ const (
 
 type failover struct {
 	api.FailoverSettings
-	Last *api.FailoverSwitch `json:"last"`
+	Last          *api.FailoverSwitch `json:"last"`
+	SleepingUntil *time.Time          `json:"sleepingUntil,omitempty"`
 	// Chosen is the login Tally switched to, until another one is active. A
 	// login a person chose is left only when it is used up or signed out.
 	Chosen string `json:"chosen"`
 
+	// Remember the last default so a switch in OpenCode while Tally is stopped
+	// is noticed before the first failover decision after restart.
+	Active string `json:"active,omitempty"`
+
 	problem *api.Fault
 	triedAt time.Time
+}
+
+func (r *failover) sleeping(now time.Time) bool {
+	return r.SleepingUntil != nil && now.Before(*r.SleepingUntil)
+}
+
+func (r *failover) manualSwitch(id string, now time.Time) {
+	r.Active, r.Chosen = id, ""
+	r.problem, r.triedAt = nil, time.Time{}
+	if r.Enabled {
+		until := now.UTC().Add(manualSwitchSleep)
+		r.SleepingUntil = &until
+	}
 }
 
 // failoverState lists every integration this machine is signed in to. The
@@ -44,6 +62,9 @@ func (f *Fleet) failoverState(logins []api.Login) []api.Failover {
 		state := api.Failover{Integration: l.Integration, FailoverSettings: api.FailoverSettings{ThresholdPercent: defaultThreshold}}
 		if saved := f.failover[l.Integration]; saved != nil {
 			state.FailoverSettings, state.Last, state.Problem = saved.FailoverSettings, saved.Last, saved.problem
+			if saved.sleeping(f.cfg.Now()) {
+				state.SleepingUntil = saved.SleepingUntil
+			}
 		}
 		// A login removed from OpenCode leaves the list by itself.
 		ids := []string{}
@@ -62,6 +83,8 @@ func (f *Fleet) SetFailover(integration string, settings api.FailoverSettings) e
 	if settings.ThresholdPercent < 0 || settings.ThresholdPercent > 50 {
 		return &api.Fault{Code: "invalid_request", Message: "thresholdPercent must be 0 to 50."}
 	}
+	f.switching.Lock()
+	defer f.switching.Unlock()
 	logins := f.logins.Logins()
 	ids := []string{}
 	for _, id := range settings.LoginIDs {
@@ -83,7 +106,36 @@ func (f *Fleet) SetFailover(integration string, settings api.FailoverSettings) e
 	old := f.failover[integration]
 	if old != nil {
 		next.Last, next.Chosen = old.Last, old.Chosen
+		if settings.Enabled && old.Enabled {
+			next.Active, next.SleepingUntil = old.Active, old.SleepingUntil
+		}
 	}
+	if next.Active == "" {
+		for _, l := range logins {
+			if l.Integration == integration && l.Active {
+				next.Active = l.ID
+			}
+		}
+	}
+	return f.saveFailover(integration, next)
+}
+
+// WakeFailover ends only the current sleep, keeping the machine's latest settings.
+func (f *Fleet) WakeFailover(integration string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rule := f.failover[integration]
+	if rule == nil || !rule.sleeping(f.cfg.Now()) {
+		return nil
+	}
+	next := *rule
+	next.SleepingUntil = nil
+	return f.saveFailover(integration, &next)
+}
+
+// The caller holds f.mu.
+func (f *Fleet) saveFailover(integration string, next *failover) error {
+	old := f.failover[integration]
 	f.failover[integration] = next
 	if err := f.save("failover", f.failover); err != nil {
 		f.failover[integration] = old
@@ -107,8 +159,11 @@ func (f *Fleet) currentLogins(ids []string) []string {
 	return current
 }
 
-// followLogins keeps accounts in the failover lists when they get a new login.
+// followLogins follows new sign-ins and notices switches made directly in OpenCode.
 func (f *Fleet) followLogins() {
+	f.switching.Lock()
+	defer f.switching.Unlock()
+	machine := f.logins.Snapshot().Machines[0]
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	changed := false
@@ -118,22 +173,21 @@ func (f *Fleet) followLogins() {
 			rule.LoginIDs, rule.Chosen, changed = ids, chosen, true
 		}
 	}
-	if changed {
-		_ = f.save("failover", f.failover)
-	}
-}
-
-// forgetChosen notices that a person has switched since Tally did.
-func (f *Fleet) forgetChosen() {
-	machine := f.logins.Snapshot().Machines[0]
-	if machine.OpenCode.Error != nil {
-		return // the logins may predate Tally's own switch
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	changed := false
 	for _, l := range machine.Logins {
-		if rule := f.failover[l.Integration]; rule != nil && l.Active && rule.Chosen != "" && rule.Chosen != l.ID {
+		rule := f.failover[l.Integration]
+		if rule == nil || !l.Active || machine.OpenCode.Error != nil {
+			continue
+		}
+		if rule.Active != l.ID {
+			// First run and losing a login can also change the default.
+			if rule.Enabled && slices.ContainsFunc(machine.Logins, func(old api.Login) bool { return old.ID == rule.Active }) {
+				rule.manualSwitch(l.ID, f.cfg.Now())
+			} else {
+				rule.Active = l.ID
+			}
+			changed = true
+		}
+		if rule.Chosen != "" && rule.Chosen != l.ID {
 			rule.Chosen, changed = "", true
 		}
 	}
@@ -144,11 +198,11 @@ func (f *Fleet) forgetChosen() {
 
 func (f *Fleet) runFailover(ctx context.Context) {
 	f.followLogins()
-	f.forgetChosen()
 	f.mu.Lock()
 	enabled := map[string]failover{}
+	now := f.cfg.Now()
 	for integration, rule := range f.failover {
-		if rule.Enabled && f.cfg.Now().Sub(rule.triedAt) >= failoverPause {
+		if rule.Enabled && !rule.sleeping(now) && now.Sub(rule.triedAt) >= failoverPause {
 			enabled[integration] = *rule
 		}
 	}
@@ -158,46 +212,62 @@ func (f *Fleet) runFailover(ctx context.Context) {
 	}
 	state := f.Snapshot()
 	for integration, rule := range enabled {
-		from, to, reason, problem := decide(state, integration, rule)
-		doubted := false
-		for asked := ""; to != "" && to != asked; {
-			asked = to
-			works := f.logins.Works(ctx, to)
-			state = f.Snapshot()
-			// Once a refusal is confirmed, the next account in the list takes over.
-			if doubted = !works && !needsSignIn(state, to); doubted {
-				to = ""
-				break
-			}
-			// The answer can also show that the account is used up.
-			from, to, reason, problem = decide(state, integration, rule)
+		f.tryFailover(ctx, state, integration, rule)
+	}
+}
+
+func (f *Fleet) tryFailover(ctx context.Context, state api.State, integration string, rule failover) {
+	from, to, reason, problem := decide(state, integration, rule)
+	doubted := false
+	for asked := ""; to != "" && to != asked; {
+		asked = to
+		works := f.logins.Works(ctx, to)
+		state = f.Snapshot()
+		// Once a refusal is confirmed, the next account in the list takes over.
+		if doubted = !works && !needsSignIn(state, to); doubted {
+			to = ""
+			break
 		}
-		if to != "" {
-			err := f.Switch(ctx, to)
-			// OpenCode can switch without its answer arriving.
-			switched := slices.ContainsFunc(f.logins.Logins(), func(l collector.Login) bool { return l.ID == to && l.Active })
-			if err != nil && !switched {
-				var fault *api.Fault
-				if !errors.As(err, &fault) {
-					fault = &api.Fault{Code: "switch_failed", Message: "Tally could not switch accounts."}
-				}
-				problem, to = fault, ""
-			}
+		// The answer can also show that the account is used up.
+		from, to, reason, problem = decide(state, integration, rule)
+	}
+
+	// A person can switch accounts or change the list while Works asks a provider.
+	f.switching.Lock()
+	defer f.switching.Unlock()
+	f.mu.Lock()
+	current := f.failover[integration]
+	same := current.Enabled && !current.sleeping(f.cfg.Now()) && current.Active == rule.Active &&
+		current.ThresholdPercent == rule.ThresholdPercent && slices.Equal(current.LoginIDs, rule.LoginIDs)
+	f.mu.Unlock()
+	if !same {
+		return
+	}
+	if to != "" {
+		f.logins.Reload(ctx)
+		m := f.logins.Snapshot().Machines[0]
+		if m.OpenCode.Error != nil || from != rule.Active || !slices.ContainsFunc(m.Logins, func(l api.Login) bool { return l.ID == from && l.Active }) {
+			return
 		}
-		f.mu.Lock()
-		if current := f.failover[integration]; current != nil {
-			current.problem = problem
-			if to != "" {
-				current.Chosen = to
-				current.Last = &api.FailoverSwitch{At: f.cfg.Now().UTC(), FromLoginID: from, ToLoginID: to, Reason: reason}
-				_ = f.save("failover", f.failover)
-				f.cfg.Log.Info("switched account", "integration", integration, "from", from, "to", to, "reason", reason)
+		if err := f.activate(ctx, to); err != nil {
+			var fault *api.Fault
+			if !errors.As(err, &fault) {
+				fault = &api.Fault{Code: "switch_failed", Message: "Tally could not switch accounts."}
 			}
-			if to != "" || doubted || problem != nil && problem.Code != noTarget {
-				current.triedAt = f.cfg.Now()
-			}
+			problem, to = fault, ""
 		}
-		f.mu.Unlock()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	current.problem = problem
+	if to != "" {
+		current.Active, current.Chosen = to, to
+		current.Last = &api.FailoverSwitch{At: f.cfg.Now().UTC(), FromLoginID: from, ToLoginID: to, Reason: reason}
+		_ = f.save("failover", f.failover)
+		f.cfg.Log.Info("switched account", "integration", integration, "from", from, "to", to, "reason", reason)
+	}
+	if to != "" || doubted || problem != nil && problem.Code != noTarget {
+		current.triedAt = f.cfg.Now()
 	}
 }
 
@@ -252,8 +322,12 @@ func setNext(state api.State) {
 		for j := range rules {
 			rule := &rules[j]
 			rule.NextLoginID = nil
+			// An offline machine cannot send another report when its sleep ends.
+			if m.Connection == api.ConnectionOffline && rule.SleepingUntil != nil && !state.GeneratedAt.Before(*rule.SleepingUntil) {
+				rule.SleepingUntil = nil
+			}
 			active, current, ok := activeIn(state, m.Logins, rule.Integration)
-			if !ok || !rule.Enabled || current.Kind == api.KindAPIKey {
+			if !ok || !rule.Enabled || rule.SleepingUntil != nil || current.Kind == api.KindAPIKey {
 				continue
 			}
 			if to, ok := target(state, m.Logins, active, rule.LoginIDs, rule.ThresholdPercent, ""); ok {

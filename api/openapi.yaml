@@ -64,7 +64,8 @@ paths:
       operationId: switchAccount
       summary: Make a login the active one on a machine
       description: >-
-        Changes OpenCode's default account for the login's integration. Threads pinned to an account are unaffected.
+        Changing OpenCode's default account puts enabled failover to sleep for two hours on this machine and integration.
+        Choosing the active account again has no effect. Threads pinned to an account are unaffected.
       parameters:
         - { $ref: '#/components/parameters/machineId' }
       requestBody:
@@ -101,6 +102,17 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/FailoverSettings' }
+      responses:
+        '200': { $ref: '#/components/responses/State' }
+        default: { $ref: '#/components/responses/Error' }
+  /api/v2/machines/{machineId}/failover/{integration}/wake:
+    post:
+      operationId: wakeFailover
+      summary: Wake sleeping failover now without changing its settings
+      description: Does nothing if failover is already awake or turned off.
+      parameters:
+        - { $ref: '#/components/parameters/machineId' }
+        - { $ref: '#/components/parameters/integration' }
       responses:
         '200': { $ref: '#/components/responses/State' }
         default: { $ref: '#/components/responses/Error' }
@@ -503,7 +515,8 @@ components:
       properties:
         <<: *failoverSettings
         integration: { type: string }
-        nextLoginId: { type: string, nullable: true, description: "The account it would switch to now. Null when failover is off, no listed account has allowance, or the active account is an API key." }
+        sleepingUntil: { type: string, format: date-time, nullable: true, description: "When failover wakes after a manual switch. Absent when awake or off." }
+        nextLoginId: { type: string, nullable: true, description: "The account it would switch to now. Null when failover is off or sleeping, no listed account has allowance, or the active account is an API key." }
         last: { allOf: [{ $ref: '#/components/schemas/FailoverSwitch' }], nullable: true }
         problem: { allOf: [{ $ref: '#/components/schemas/Fault' }], nullable: true }
     FailoverSwitch:

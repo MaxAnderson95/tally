@@ -27,6 +27,9 @@ const remaining = (window: Window) => {
 
 export const thisMachine = (state: State): Machine | undefined => state.machines.find(({ id }) => id === state.machineId)
 
+export const sleepSummary = (until: string) =>
+  `Failover sleeping until ${new Date(until).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZoneName: "short" })}`
+
 export const subscriptionOf = (state: State, login: Login): Subscription | undefined =>
   state.subscriptions.find(({ id, merged }) => id === login.subscriptionId || merged.some((other) => other.id === login.subscriptionId))
 
@@ -168,6 +171,10 @@ export function statusText(state: State, now: number): string {
     if (machine.openCode.error) facts.push(machine.openCode.error.message)
     for (const failover of machine.failover) {
       if (!failover.enabled) continue
+      if (failover.sleepingUntil) {
+        facts.push(`${failover.integration}: ${sleepSummary(failover.sleepingUntil)}`)
+        continue
+      }
       const targets = failover.loginIds.map((id) => machine.logins.find((login) => login.id === id)?.label ?? id)
       facts.push(`${failover.integration} fails over at ${failover.thresholdPercent}% to ${targets.join(", ") || "nothing"}`)
       if (failover.problem) facts.push(failover.problem.message)

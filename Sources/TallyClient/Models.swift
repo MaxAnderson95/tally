@@ -146,7 +146,9 @@ public struct FailoverSettings: Codable, Equatable, Sendable {
 public struct Failover: Decodable, Equatable, Sendable {
     public let integration: Integration
     public let settings: FailoverSettings
-    /// The account it would switch to now. Nil when failover is off, no listed account has allowance, or the active
+    /// When automatic switching resumes after a manual switch. Nil when awake.
+    public let sleepingUntil: Date?
+    /// The account it would switch to now. Nil when failover is off or sleeping, no listed account has allowance, or the active
     /// account is an API key.
     public let nextLoginId: Login.ID?
     public let last: Switch?
@@ -160,12 +162,13 @@ public struct Failover: Decodable, Equatable, Sendable {
         public let reason: String
     }
 
-    private enum CodingKeys: CodingKey { case integration, nextLoginId, last, problem }
+    private enum CodingKeys: CodingKey { case integration, sleepingUntil, nextLoginId, last, problem }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         integration = try values.decode(Integration.self, forKey: .integration)
         settings = try FailoverSettings(from: decoder)
+        sleepingUntil = try values.decodeIfPresent(Date.self, forKey: .sleepingUntil)
         nextLoginId = try values.decodeIfPresent(Login.ID.self, forKey: .nextLoginId)
         last = try values.decodeIfPresent(Switch.self, forKey: .last)
         problem = try values.decodeIfPresent(Fault.self, forKey: .problem)

@@ -72,6 +72,25 @@ struct SessionTests {
         }
     }
 
+    @Test func sleepingFailoverOnlyWakesOnAWritableMachine() async throws {
+        var demo = try Demo()
+        demo.sleepFailover()
+        let wake = "Wake now for Claude failover on Laptop"
+        try await on(demo) { stage in
+            await stage.showPopover()
+            #expect(stage.spoken.filter { $0.hasPrefix("Failover sleeping until ") }.count == 1)
+            #expect(stage.canPress(wake))
+            stage.tally.client = Client(id: "guest", name: "Guest", access: .read, createdAt: nil, machineId: nil)
+            await stage.settle()
+            #expect(!stage.canPress(wake))
+        }
+        demo.edit("machines", where: { $0["id"] as? String == laptop }) { $0["connection"] = "offline" }
+        try await on(demo) { stage in
+            await stage.showPopover()
+            #expect(stage.spoken.contains(wake) && !stage.canPress(wake))
+        }
+    }
+
     @Test func aRowOpensItsAccountAndItsButtonTheOthers() async throws {
         for surface in [Navigator.Surface.popover, .settings] {
             try await on(Demo()) { stage in

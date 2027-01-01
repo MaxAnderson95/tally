@@ -110,6 +110,10 @@ struct Accounts: View {
                 navigator.open(.account(subscription.id), from: .slot(slot.id))
             }
             .focused($focused, equals: .slot(slot.id)).accessibilityHint("Opens the account")
+            if let rule = slot.machine.failoverRule(for: slot.integration), let sleep = rule.sleepSummary(now: session.now) {
+                SettingRow(sleep) { WakeFailoverButton(machine: slot.machine, rule: rule) }
+                    .padding(.horizontal, 12).padding(.bottom, 8)
+            }
         }
     }
 }

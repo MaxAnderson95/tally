@@ -51,6 +51,8 @@ extension MachineIcon {
 }
 
 extension Machine {
+    func failoverRule(for integration: Integration) -> Failover? { failover.first { $0.integration == integration } }
+
     var system: String { os == "darwin" ? "macOS" : os == "linux" ? "Linux" : os }
     var facts: String {
         [name == defaultName ? "" : defaultName, system, version.isEmpty ? "" : "Tally \(version)", connection == .local ? "This server" : ""]
@@ -134,10 +136,20 @@ extension Access {
     var name: String { self == .full ? "Full access" : "Read-only" }
 }
 
+extension Failover {
+    var isSleeping: Bool { settings.enabled && sleepingUntil != nil }
+
+    func sleepSummary(now: Date) -> String? {
+        guard isSleeping, let sleepingUntil else { return nil }
+        return "Failover sleeping until \(localTime(sleepingUntil, now: now))"
+    }
+}
+
 extension TallyState {
     /// What a rule will do, for its row. The server works out which account comes next.
-    func failoverSummary(_ integration: Integration, on machine: Machine) -> String {
-        guard let rule = machine.failover.first(where: { $0.integration == integration }), rule.settings.enabled else { return "Failover off" }
+    func failoverSummary(_ integration: Integration, on machine: Machine, now: Date) -> String {
+        guard let rule = machine.failoverRule(for: integration), rule.settings.enabled else { return "Failover off" }
+        if let sleep = rule.sleepSummary(now: now) { return sleep }
         guard let active = machine.logins.first(where: { $0.active && $0.integration == integration }) else { return "No active account" }
         if subscription(active.subscriptionId)?.isKey == true { return "Failover on" }
         let limit = "At \(percentText(rule.settings.thresholdPercent))"

@@ -59,6 +59,14 @@ struct Demo {
         }
     }
 
+    mutating func sleepFailover() {
+        editRule("anthropic", on: "machine_laptop") { rule in
+            rule["enabled"] = true
+            rule["loginIds"] = ["cred_side_laptop"]
+            rule["sleepingUntil"] = "2026-12-26T01:30:19Z"
+        }
+    }
+
     /// The recorded answer to a request. Every command answers with the state as it is.
     fileprivate func answer(to path: String) -> Data {
         if path.hasSuffix("/activity") { return data(of: (json["activity"] as! Object)[path.split(separator: "/").dropLast().last.map(String.init)!]!) }

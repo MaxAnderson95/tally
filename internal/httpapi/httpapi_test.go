@@ -132,6 +132,7 @@ func TestResponsesMatchTheOpenAPIDocument(t *testing.T) {
 		{"PUT", machine + "/profile", token, `{"icon":"mini"}`, 400},
 		{"PUT", machine + "/failover/opencode-go", token, `{"enabled":true,"thresholdPercent":2,"loginIds":["c1"]}`, 200},
 		{"PUT", machine + "/failover/opencode-go", token, `{"enabled":true,"thresholdPercent":2,"loginIds":["c2"]}`, 400},
+		{"POST", machine + "/failover/opencode-go/wake", token, "", 200},
 		{"POST", machine + "/observations", token, `{"loginId":"c1","windows":[{"id":"rolling","usedPercent":41,"resetsAt":null}]}`, 204},
 		{"PUT", machine + "/threads/ses_1/pins/opencode-go", token, `{"loginId":"c1","backupLoginIds":[]}`, 200},
 		{"PUT", machine + "/threads/ses_2/pins/opencode-go", token, `{"loginId":"c1","backupLoginIds":[]}`, 404},
