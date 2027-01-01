@@ -121,6 +121,16 @@ test("says nothing while a thread can go on without paying", async () => {
   expect(await quiet(({ machine }) => void machine.failover[0]!.loginIds.push("mac_key"))).toHaveLength(1)
 })
 
+test("a sleeping failover account is available at wake time, or immediately as a pin backup", async () => {
+  const { machine, outage, refuse, world, pass } = harness({ work: 0, home: 100 })
+  machine.failover[0]!.sleepingUntil = new Date(NOW + 2 * HOUR).toISOString()
+  expect((await outage.notices("root", false))[0]!.description).toEndWith(", in 2h.")
+  expect(await refuse(11)).toBe(2 * HOUR + 60_000)
+  world.order = { ids: ["mac_work", "mac_home"], defaultID: "mac_work", pinned: true }
+  pass(1)
+  expect(await outage.notices("pinned", false)).toEqual([])
+})
+
 test("holds a refused request until its account has usage, then says how long that took", async () => {
   const { outage, refuse, pass, show } = harness({ work: 0, home: 0 })
   // Nothing is announced meanwhile, because that would start T3 Code's ten minutes.

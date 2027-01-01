@@ -60,20 +60,25 @@ const clock = (time: number) =>
 function choices(state: State, integrationID: string, { ids: own, pinned, defaultID }: Order, unaided = false) {
   const machine = thisMachine(state)
   const rule = machine?.failover.find((item) => item.integration === integrationID)
-  const shared = pinned && unaided ? [] : [defaultID, ...(rule?.enabled ? rule.loginIds : [])]
-  const ids = new Set([...own, ...shared])
+  const ids = new Set([...own, ...(pinned && unaided ? [] : [defaultID])])
+  const backups = rule?.enabled && !(pinned && unaided) ? rule.loginIds : []
   return (machine?.logins ?? []).flatMap((login) => {
-    const subscription = ids.has(login.id) ? subscriptionOf(state, login) : undefined
-    return subscription?.kind === "subscription" ? [{ login, subscription }] : []
+    const direct = ids.has(login.id)
+    if (!direct && !backups.includes(login.id)) return []
+    // Only the machine's failover list sleeps. A thread may still have its own pin on one of those accounts.
+    const wakes = !direct && rule?.sleepingUntil ? Date.parse(rule.sleepingUntil) : 0
+    const subscription = subscriptionOf(state, login)
+    return subscription?.kind === "subscription" ? [{ login, subscription, wakes }] : []
   })
 }
 
 /** When the first of a thread's used-up subscriptions has usage again. */
 function nextReset(state: State, integrationID: string, order: Order, unaided = false): number | undefined {
-  const resets = choices(state, integrationID, order, unaided).flatMap(({ login, subscription }) => {
+  const resets = choices(state, integrationID, order, unaided).flatMap(({ login, subscription, wakes }) => {
+    if (wakes && hasRoom(state, integrationID, login.id)) return [wakes]
     const windows = login.needsSignIn ? [] : usedUpWindows(subscription, thresholdOf(state, integrationID))
     const last = Math.max(...windows.map(({ resetsAt }) => Date.parse(resetsAt ?? "")))
-    return Number.isFinite(last) ? [last] : []
+    return Number.isFinite(last) ? [Math.max(last, wakes)] : []
   })
   return resets.length ? Math.min(...resets) : undefined
 }
@@ -86,7 +91,7 @@ function isOut(state: State, integrationID: string, order: Order): boolean {
   const all = choices(state, integrationID, order)
   const current = all.find(({ login }) => login.id === order.ids[0])
   if (!current || billsBeyondPlan(current.subscription)) return false
-  return all.every(({ login }) => hasRoom(state, integrationID, login.id) === false)
+  return all.every(({ login, wakes }) => wakes || hasRoom(state, integrationID, login.id) === false)
 }
 
 export function createOutage(
@@ -132,7 +137,7 @@ export function createOutage(
     const key = `outage/${integrationID}/${sessionID}`
     const told = await ctx.storage.get(key)
     // A switch or a spent reset can end an outage early, and the next one deserves its own message.
-    const isOver = choices(state, integrationID, order).some(({ login }) => hasRoom(state, integrationID, login.id, RETURN_MARGIN))
+    const isOver = choices(state, integrationID, order).some(({ login, wakes }) => !wakes && hasRoom(state, integrationID, login.id, RETURN_MARGIN))
     if (isOver && told !== undefined) await ctx.storage.remove(key)
     const back = isOut(state, integrationID, order) ? nextReset(state, integrationID, order) : undefined
     if (!back || back <= now()) return []
@@ -193,7 +198,7 @@ export function createOutage(
       if (current.room !== false || !state) return before && from - before.to < SETTLE_MS ? settled() : undefined
       // A signed-out account has no room either, but only usage comes back by itself.
       const threshold = thresholdOf(state, integrationID)
-      if (!choices(state, integrationID, current.order).some(({ subscription }) => usedUp(subscription, threshold))) return undefined
+      if (!choices(state, integrationID, current.order).some(({ subscription, wakes }) => !wakes && usedUp(subscription, threshold))) return undefined
       const reset = nextReset(state, integrationID, current.order, true) ?? from + UNKNOWN_RESET_MS
       if (attempt > FIRST_ATTEMPT)
         return again(attempt < LAST_ATTEMPT ? ANNOUNCED_MS : Math.max(ANNOUNCED_MS, reset - from + SWITCH_MS))
