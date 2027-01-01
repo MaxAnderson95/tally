@@ -30,7 +30,10 @@ type failover struct {
 	// login a person chose is left only when it is used up or signed out.
 	Chosen string `json:"chosen"`
 
-	active  string // last active login observed while running, including our own switches
+	// Remember the last default so a switch in OpenCode while Tally is stopped
+	// is noticed before the first failover decision after restart.
+	Active string `json:"active,omitempty"`
+
 	problem *api.Fault
 	triedAt time.Time
 }
@@ -40,7 +43,7 @@ func (r *failover) sleeping(now time.Time) bool {
 }
 
 func (r *failover) manualSwitch(id string, now time.Time) {
-	r.active, r.Chosen = id, ""
+	r.Active, r.Chosen = id, ""
 	r.problem, r.triedAt = nil, time.Time{}
 	if r.Enabled {
 		until := now.UTC().Add(manualSwitchSleep)
@@ -104,13 +107,13 @@ func (f *Fleet) SetFailover(integration string, settings api.FailoverSettings) e
 	if old != nil {
 		next.Last, next.Chosen = old.Last, old.Chosen
 		if settings.Enabled && old.Enabled {
-			next.active, next.SleepingUntil = old.active, old.SleepingUntil
+			next.Active, next.SleepingUntil = old.Active, old.SleepingUntil
 		}
 	}
-	if next.active == "" {
+	if next.Active == "" {
 		for _, l := range logins {
 			if l.Integration == integration && l.Active {
-				next.active = l.ID
+				next.Active = l.ID
 			}
 		}
 	}
@@ -175,12 +178,15 @@ func (f *Fleet) followLogins() {
 		if rule == nil || !l.Active || machine.OpenCode.Error != nil {
 			continue
 		}
-		// Starting up or losing a login can also change the default.
-		if rule.Enabled && rule.active != l.ID && slices.ContainsFunc(machine.Logins, func(old api.Login) bool { return old.ID == rule.active }) {
-			rule.manualSwitch(l.ID, f.cfg.Now())
+		if rule.Active != l.ID {
+			// First run and losing a login can also change the default.
+			if rule.Enabled && slices.ContainsFunc(machine.Logins, func(old api.Login) bool { return old.ID == rule.Active }) {
+				rule.manualSwitch(l.ID, f.cfg.Now())
+			} else {
+				rule.Active = l.ID
+			}
 			changed = true
 		}
-		rule.active = l.ID
 		if rule.Chosen != "" && rule.Chosen != l.ID {
 			rule.Chosen, changed = "", true
 		}
@@ -231,7 +237,7 @@ func (f *Fleet) tryFailover(ctx context.Context, state api.State, integration st
 	defer f.switching.Unlock()
 	f.mu.Lock()
 	current := f.failover[integration]
-	same := current.Enabled && !current.sleeping(f.cfg.Now()) && current.active == rule.active &&
+	same := current.Enabled && !current.sleeping(f.cfg.Now()) && current.Active == rule.Active &&
 		current.ThresholdPercent == rule.ThresholdPercent && slices.Equal(current.LoginIDs, rule.LoginIDs)
 	f.mu.Unlock()
 	if !same {
@@ -240,7 +246,7 @@ func (f *Fleet) tryFailover(ctx context.Context, state api.State, integration st
 	if to != "" {
 		f.logins.Reload(ctx)
 		m := f.logins.Snapshot().Machines[0]
-		if m.OpenCode.Error != nil || from != rule.active || !slices.ContainsFunc(m.Logins, func(l api.Login) bool { return l.ID == from && l.Active }) {
+		if m.OpenCode.Error != nil || from != rule.Active || !slices.ContainsFunc(m.Logins, func(l api.Login) bool { return l.ID == from && l.Active }) {
 			return
 		}
 		if err := f.activate(ctx, to); err != nil {
@@ -255,7 +261,7 @@ func (f *Fleet) tryFailover(ctx context.Context, state api.State, integration st
 	defer f.mu.Unlock()
 	current.problem = problem
 	if to != "" {
-		current.active, current.Chosen = to, to
+		current.Active, current.Chosen = to, to
 		current.Last = &api.FailoverSwitch{At: f.cfg.Now().UTC(), FromLoginID: from, ToLoginID: to, Reason: reason}
 		_ = f.save("failover", f.failover)
 		f.cfg.Log.Info("switched account", "integration", integration, "from", from, "to", to, "reason", reason)
@@ -316,6 +322,10 @@ func setNext(state api.State) {
 		for j := range rules {
 			rule := &rules[j]
 			rule.NextLoginID = nil
+			// An offline machine cannot send another report when its sleep ends.
+			if m.Connection == api.ConnectionOffline && rule.SleepingUntil != nil && !state.GeneratedAt.Before(*rule.SleepingUntil) {
+				rule.SleepingUntil = nil
+			}
 			active, current, ok := activeIn(state, m.Logins, rule.Integration)
 			if !ok || !rule.Enabled || rule.SleepingUntil != nil || current.Kind == api.KindAPIKey {
 				continue

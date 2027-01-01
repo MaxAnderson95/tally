@@ -542,6 +542,15 @@ func TestWakeFailoverOnLinkedMachineKeepsSettings(t *testing.T) {
 			t.Fatalf("after waking: %+v", got)
 		}
 	}
+	call("active", `{"loginId":"b-only"}`)
+	b.stop()
+	a.eventually("offline during sleep", func(s api.State) bool {
+		return s.Machines[1].Connection == api.ConnectionOffline && s.Machines[1].Failover[0].SleepingUntil != nil
+	})
+	a.ahead.Add(int64(2 * time.Hour))
+	if got := a.Snapshot().Machines[1].Failover[0]; got.SleepingUntil != nil || !got.Enabled {
+		t.Fatalf("offline after sleep: %+v", got)
+	}
 }
 
 func TestOpenCodeSwitchSleepsUntilWoken(t *testing.T) {
@@ -565,11 +574,17 @@ func TestOpenCodeSwitchSleepsUntilWoken(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.eventually("switched immediately", func(s api.State) bool { return active(s, m.id) == "main" })
+	m.stop()
+	m.db.Exec("UPDATE credential SET active = (id = 'low')")
+	m.start(p)
+	m.eventually("sleeping after an OpenCode switch while stopped", func(s api.State) bool {
+		return m.Ready() && active(s, m.id) == "low" && s.Machines[0].Failover[0].SleepingUntil != nil
+	})
 	rule.Enabled = false
 	if err := m.SetFailover("anthropic", rule); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Switch(t.Context(), "low"); err != nil {
+	if err := m.Switch(t.Context(), "main"); err != nil {
 		t.Fatal(err)
 	}
 	if got := m.Snapshot().Machines[0].Failover[0]; got.Enabled || got.SleepingUntil != nil {
