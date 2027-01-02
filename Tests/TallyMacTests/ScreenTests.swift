@@ -152,6 +152,20 @@ struct Shots {
         } _: { stage, dark in await stage.showPopover(dark: dark) }
     }
 
+    @Test func antigravity() async throws {
+        try await shoot("popover-antigravity", { $0.antigravityAccounts() }) { stage, dark in
+            await stage.showPopover(dark: dark)
+        }
+        try await shoot("popover-antigravity-details", { $0.antigravityAccounts() }) { stage, dark in
+            stage.popover.open(.account("research"))
+            await stage.showPopover(dark: dark)
+        }
+        try await shoot("settings-antigravity", { $0.antigravityAccounts() }) { stage, dark in
+            stage.settings.pane = .accounts
+            await stage.showSettings(dark: dark)
+        }
+    }
+
     @Test func sleepingFailover() async throws {
         try await shoot("popover-failover-sleeping", { $0.sleepFailover() }) { stage, dark in
             await stage.showPopover(dark: dark)

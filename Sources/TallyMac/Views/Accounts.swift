@@ -70,7 +70,11 @@ struct Accounts: View {
                     let slots = Slot.active(on: machine, in: state, now: session.now)
                     if slots.isEmpty, machine.openCode.error == nil {
                         Hairline()
-                        Note(machine.logins.isEmpty ? "Sign in to a provider in OpenCode, then refresh usage." : "No active accounts").padding(12)
+                        if machine.logins.isEmpty, state.subscriptions.contains(where: \.isQuotaOnly) {
+                            Note("No OpenCode accounts on this machine").padding(12)
+                        } else {
+                            Note(machine.logins.isEmpty ? "Sign in to a provider in OpenCode, then refresh usage." : "No active accounts").padding(12)
+                        }
                     }
                     ForEach(slots) { slot in
                         Hairline()
@@ -87,8 +91,9 @@ struct Accounts: View {
                             let logins = state.logins(of: subscription.id)
                             let source = subscription.source(logins.map(\.login))
                             let pinned = logins.reduce(0) { $0 + session.pinnedThreads(to: $1.login, on: $1.machine).active.count }
+                            let use = subscription.isQuotaOnly ? nil : AccountUse(isActive: false, activePins: pinned)
                             AccountRow(subscription: subscription, label: subscription.name, caption: subscription.caption(label: subscription.name, source: source),
-                                       use: .init(isActive: false, activePins: pinned), quota: Quota(subscription, now: session.now), issue: subscription.issue, minHeight: 46) {
+                                       use: use, quota: Quota(subscription, now: session.now), issue: subscription.issue, minHeight: 46) {
                                 navigator.open(.account(subscription.id), from: .other(subscription.id))
                             }
                             .focused($focused, equals: .other(subscription.id)).accessibilityHint("Opens the account")

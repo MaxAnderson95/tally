@@ -66,7 +66,7 @@ export type Failover = FailoverSettings & {
 
 export type Subscription = {
   id: string
-  provider: Integration
+  provider: Integration | 'antigravity'
   kind: 'subscription' | 'api_key'
   name: string
   identified: boolean

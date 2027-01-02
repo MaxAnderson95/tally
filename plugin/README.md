@@ -41,7 +41,7 @@ When Tally or the plugin moves the open thread to another account, a short note 
 
 ## Tools
 
-- `tally_usage`: every account with its remaining usage, resets and whether extra usage is on, the active account on each machine, and this thread's pins.
+- `tally_usage`: every account with its remaining usage, resets and whether extra usage is on, the active account on each machine, and this thread's pins. Antigravity accounts show only the quotas cached by T3 Code. They have no OpenCode login to switch to or pin to a thread.
 - `tally_set_default_account`: changes a machine's default account.
 - `tally_list_pins`: every pinned thread on every machine, with its session and T3 Code thread IDs, account, tightest limit, whether extra usage is on, and backups. It flags accounts that were removed, need sign-in or have 10% or less left, and says when a machine can't be reached. Filters by account, provider or machine; archived threads on request.
 - `tally_pin_threads`: pins one or more threads to an account, with optional backups. This thread by default.

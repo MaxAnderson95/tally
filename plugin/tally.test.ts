@@ -182,6 +182,45 @@ describe("tools", () => {
     expect(await tools(offline())("tally_usage")).toBe("Usage is not available. Tally is not running at http://127.0.0.1:1.")
   })
 
+  test("shows each Antigravity account's cached model quotas without treating it as a login", async () => {
+    const state = fixture()
+    const [work] = state.subscriptions
+    const usage = work.usage!
+    const labels = ["Gemini 5-hour", "Gemini weekly", "Claude/GPT 5-hour", "Claude/GPT weekly"]
+    state.subscriptions.push(
+      {
+        ...work, id: "agy_work", provider: "antigravity", plan: "Pro",
+        usage: {
+          ...usage,
+          windows: labels.map((label, i) => ({ ...usage.windows[i % 2], id: label, label, scope: "model" })),
+        },
+        reading: { ...work.reading, stale: true },
+      },
+      {
+        ...work, id: "agy_other", provider: "antigravity", name: "Other", plan: null, usage: null,
+        reading: { ...work.reading, observedAt: null, error: { code: "unavailable", message: "No cached quotas." } },
+      },
+    )
+    const { tally, calls } = stub()
+    const run = tools({ ...tally, state: async () => state })
+    const text = await run("tally_usage")
+    expect(text).toContain("- antigravity: work@example.com (Pro)")
+    for (const label of labels) expect(text).toContain(`${label} ${label.endsWith("weekly") ? 80 : 42}% left`)
+    expect(text).toContain("- antigravity: Other\n  usage unknown; last read failed: No cached quotas.")
+    expect(text.match(/quota only, cached by T3 Code/g)).toHaveLength(2)
+    expect(text).not.toContain("on no machine")
+    expect(statusText(state, NOW + 3_600_000)).toContain("read 1h ago")
+    expect(machineChoices(state, NOW)).toEqual(machineChoices(fixture(), NOW))
+    expect(usageLine(state, "antigravity", undefined, NOW)).toBeUndefined()
+
+    expect(await run("tally_set_default_account", { account: work.name })).toContain("Give the provider or login ID")
+    expect(await run("tally_pin_threads", { account: work.name, provider: "antigravity" })).toContain("only show quotas")
+    expect(await run("tally_pin_threads", { account: "Work", backups: ["Other"] })).toContain("not changed")
+    expect(calls).toEqual([])
+    await run("tally_set_default_account", { account: work.name, provider: "anthropic" })
+    expect(calls.at(-1)?.body).toEqual({ loginId: "mac_work" })
+  })
+
   test("changes a machine's default by its own login, this machine's unless told otherwise", async () => {
     const { tally, calls } = stub()
     const run = tools(tally)

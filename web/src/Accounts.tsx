@@ -8,7 +8,14 @@ import {
   type State,
 } from "./api";
 import { Age, Icon, Modal, canReachOpenCode, logins, money, usable, useSession } from "./ui";
-import { accountSource, connection, failoverFor, integrations, subtitle } from "./connections";
+import {
+  accountSource,
+  connection,
+  failoverFor,
+  integrations,
+  quotaOnly,
+  subtitle,
+} from "./connections";
 import { activeHours, groupPins } from "./threadPins";
 import {
   issue as issueOf,
@@ -27,12 +34,12 @@ type Account = { s: Subscription };
 type Reading = ReturnType<typeof reading>;
 export function Mark({
   s,
-  integration = s.provider,
+  integration,
 }: {
   s: Pick<Subscription, "provider" | "color">;
   integration?: Integration;
 }) {
-  const logo = logos[integration];
+  const logo = logos[integration ?? s.provider];
   return (
     <span className="mark" data-color={s.color}>
       <svg viewBox={logo.viewBox} fill="currentColor" aria-hidden="true">
@@ -114,7 +121,9 @@ function Windows({
             className="limit"
             data-level={needsSignIn || s.reading.error || s.reading.stale ? "old" : x.level}
           >
-            <span className={x.w.label.length > 14 ? "long-window" : undefined}>{x.w.label}</span>
+            <span className={quotaOnly(s.provider) || x.w.label.length > 14 ? "long-window" : undefined}>
+              {x.w.label}
+            </span>
             <Meter x={x} />
             <strong>
               {x.percent}
@@ -260,7 +269,13 @@ function AccountRow({ s, login, pinned = 0 }: Account & { login?: Login; pinned?
           s={s}
           label={login?.label}
           entries={entries}
-          use={<Use active={!!login} pinned={pinned} />}
+          use={
+            quotaOnly(s.provider) ? (
+              <span className="use-tag">Quota only</span>
+            ) : (
+              <Use active={!!login} pinned={pinned} />
+            )
+          }
         />
         {issue && <Issue text={issue} />}
         <Icon name="next" size={16} />
@@ -601,6 +616,7 @@ function Detail({
           <small>Next attempt: {localTime(s.reading.nextAttemptAt, now)}</small>
         )}
         <div className="targets">
+          {quotaOnly(s.provider) && <small>Tally reads usage limits saved by T3 Code.</small>}
           {entries.map(({ m, l }) => (
             <div key={m.id + l.id}>
               {source !== connection(l.integration, s.kind) && (
@@ -701,7 +717,9 @@ export function Accounts() {
                 <p className="pad">
                   {m.logins.length
                     ? "No active accounts"
-                    : "Sign in to a provider in OpenCode, then refresh usage."}
+                    : other.some((s) => quotaOnly(s.provider))
+                      ? "No OpenCode logins on this machine"
+                      : "Sign in to a provider in OpenCode, then refresh usage."}
                 </p>
               )}
               {rows.map((row) => (

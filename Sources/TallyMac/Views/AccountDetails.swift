@@ -13,19 +13,23 @@ struct AccountDetails: View {
         VStack(alignment: .leading, spacing: 10) {
             if case .lost = session.tally.connection { Advice("Connection lost. Showing old readings while Tally reconnects.") }
             Panel { reading.padding(14) }
-            let logins = state.logins(of: subscription.id)
-            Panel { places(logins) }
-            pinnedThreads(logins)
-            if subscription.kind == .subscription, subscription.provider == .openAI {
-                Panel { BankedResets(state: state, subscription: subscription).padding(14) }
+            if !subscription.isQuotaOnly {
+                let logins = state.logins(of: subscription.id)
+                Panel { places(logins) }
+                pinnedThreads(logins)
+                if subscription.kind == .subscription, subscription.provider == .openAI {
+                    Panel { BankedResets(state: state, subscription: subscription).padding(14) }
+                }
             }
             Panel { looks }
-            if subscription.kind == .subscription {
-                Panel { Disclosure(title: "Warm-ups: \(subscription.warmup?.settings.enabled == true ? "on" : "off")") { Warmups(state: state, subscription: subscription) } }
-            }
-            let matches = state.subscriptions.filter { $0.id != subscription.id && $0.provider == subscription.provider && $0.kind == subscription.kind }
-            if !matches.isEmpty || !subscription.merged.isEmpty {
-                Panel { Disclosure(title: "Same account") { SameAccount(state: state, subscription: subscription, matches: matches) } }
+            if !subscription.isQuotaOnly {
+                if subscription.kind == .subscription {
+                    Panel { Disclosure(title: "Warm-ups: \(subscription.warmup?.settings.enabled == true ? "on" : "off")") { Warmups(state: state, subscription: subscription) } }
+                }
+                let matches = state.subscriptions.filter { $0.id != subscription.id && $0.provider == subscription.provider && $0.kind == subscription.kind }
+                if !matches.isEmpty || !subscription.merged.isEmpty {
+                    Panel { Disclosure(title: "Same account") { SameAccount(state: state, subscription: subscription, matches: matches) } }
+                }
             }
         }
     }
@@ -41,6 +45,7 @@ struct AccountDetails: View {
                 WindowLines(readings: quota.windows, isOld: subscription.issue != nil, resetsAsOf: session.now, meter: isWide ? 160 : 104)
             }
             Facts(subscription: subscription)
+            if subscription.isQuotaOnly { Note("Cached usage from T3 Code") }
             let reading = subscription.reading
             if let observed = reading.observedAt { Note("\(reading.stale ? "Stale. Updated" : "Updated") \(localTime(observed, now: session.now))") }
             if reading.stale || reading.error != nil, let next = reading.nextAttemptAt { Note("Next attempt: \(localTime(next, now: session.now))") }

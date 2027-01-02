@@ -12,6 +12,8 @@ Tally reads the accounts you signed in to with [OpenCode](https://opencode.ai) a
 
 It covers Claude, ChatGPT, OpenCode Go, OpenCode Console and Grok subscriptions, and API keys for the same providers.
 
+For Antigravity, turn on **Show in Usage** for each account in T3 Code's provider settings. Tally shows the [cached quotas](docs/SERVER.md#antigravity) under **Other accounts** and can pin them to the Mac menu bar. T3 Code owns sign-in and refreshes the limits.
+
 <img src="assets/screenshots/web.png" alt="Tally in a browser, showing two machines and what is left for each account">
 
 ## Install

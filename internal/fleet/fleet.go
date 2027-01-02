@@ -37,7 +37,7 @@ type Config struct {
 	StateDir string
 	Database string // OpenCode's credential database
 	Service  string // OpenCode's service.json
-	T3       string // T3 Code's directory, to accept its thread IDs
+	T3       string // T3 Code's directory for thread IDs and cached quotas
 	HTTP     *http.Client
 	Access   *access.Store
 	Log      *slog.Logger
@@ -146,7 +146,7 @@ func New(ctx context.Context, cfg Config) (*Fleet, error) {
 	f.shared.dropUnknownColors()
 	f.recoverResets()
 	f.logins = collector.New(collector.Config{
-		Machine: cfg.Machine, Database: cfg.Database, StatePath: f.file("readings"),
+		Machine: cfg.Machine, Database: cfg.Database, T3: cfg.T3, StatePath: f.file("readings"),
 		Provider: f.provider, Log: cfg.Log, Now: cfg.Now, PeerObserved: f.peerObserved,
 	})
 	return f, nil

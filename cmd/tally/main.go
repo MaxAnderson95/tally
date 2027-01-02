@@ -53,7 +53,7 @@ func command() *cli.Command {
 				Name:  "serve",
 				Usage: "run the server in the foreground",
 				Description: "Example: TALLY_LISTEN=127.0.0.1:7484 tally serve\n\n" +
-					"Settings: TALLY_LISTEN, TALLY_LOG_FILE, TALLY_NAME, TALLY_OPENCODE_DB, TALLY_OPENCODE_SERVICE, TALLY_STATE_DIR, TALLY_TOKEN.\n" +
+					"Settings: TALLY_LISTEN, TALLY_LOG_FILE, TALLY_NAME, TALLY_OPENCODE_DB, TALLY_OPENCODE_SERVICE, TALLY_STATE_DIR, TALLY_T3_DIR, TALLY_TOKEN.\n" +
 					"Without TALLY_TOKEN the server creates a token in its state directory.",
 				Action: func(ctx context.Context, _ *cli.Command) error { return serve(ctx) },
 			},

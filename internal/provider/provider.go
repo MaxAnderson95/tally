@@ -21,7 +21,7 @@ import (
 	"github.com/MaxAnderson95/tally/internal/opencode"
 )
 
-// Client reads the providers. Its HTTP transport is the only external seam.
+// Client reads providers that use OpenCode credentials.
 type Client struct{ HTTP *http.Client }
 
 // Identity names the provider account behind a credential. Key is the same on
@@ -113,8 +113,12 @@ func (p *Client) Read(ctx context.Context, c opencode.Credential) (Result, error
 // key hashes the parts that identify an account. A missing part would make
 // different accounts look the same, so it yields no key.
 func key(c opencode.Credential, parts ...string) string {
+	return accountKey(Of(c), c.Kind, parts...)
+}
+
+func accountKey(provider string, kind api.Kind, parts ...string) string {
 	hash := sha256.New()
-	for _, part := range append([]string{Of(c), string(c.Kind)}, parts...) {
+	for _, part := range append([]string{provider, string(kind)}, parts...) {
 		if part == "" {
 			return ""
 		}

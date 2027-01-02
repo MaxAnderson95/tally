@@ -51,6 +51,11 @@ func switchAccount(ctx context.Context, cmd *cli.Command) error {
 		return err
 	}
 	name, provider := cmd.Args().First(), cmd.String("provider")
+	for _, sub := range s.Subscriptions {
+		if sub.Provider == "antigravity" && (provider == sub.Provider || provider == "" && strings.EqualFold(sub.Name, name)) {
+			return errors.New("cannot switch to an Antigravity account: use --provider or a login ID to choose another account")
+		}
+	}
 	var found []api.Login
 	for _, l := range m.Logins {
 		if (l.ID == name || strings.EqualFold(l.Label, name)) && (provider == "" || l.Integration == provider) {
