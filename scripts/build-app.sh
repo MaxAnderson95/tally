@@ -26,6 +26,7 @@ else
     # A development server must not read or switch real accounts unless someone asks for that.
     "TALLY_OPENCODE_DB=${TALLY_OPENCODE_DB:-$state/opencode.db}"
     "TALLY_OPENCODE_SERVICE=${TALLY_OPENCODE_SERVICE:-$state/opencode-service.json}"
+    "TALLY_T3_DIR=${TALLY_T3_DIR:-$state/t3}"
   )
 fi
 

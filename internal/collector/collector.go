@@ -13,6 +13,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"os"
 	"reflect"
 	"slices"
 	"sync"
@@ -38,6 +39,7 @@ var backoff = []time.Duration{2 * time.Minute, 4 * time.Minute, 8 * time.Minute,
 type Config struct {
 	Machine  api.Machine
 	Database string
+	T3       string
 	// StatePath is where readings survive a restart.
 	StatePath string
 	Provider  *provider.Client
@@ -53,10 +55,13 @@ type Collector struct {
 	cfg Config
 
 	collecting sync.Mutex // held for one whole collection
+	lastT3Read time.Time  // guarded by collecting
 	reading    sync.Mutex // held while reading OpenCode's database
 
 	mu          sync.Mutex // guards everything below
 	credentials []opencode.Credential
+	antigravity []api.Subscription // Already cached by T3, independent of OpenCode logins.
+	t3Failure   string
 	openCode    api.OpenCode
 	collected   bool
 	saved       savedState
@@ -316,6 +321,14 @@ func (c *Collector) readUsage(ctx context.Context, requested bool) (attempted bo
 	c.mu.Unlock()
 
 	var wait sync.WaitGroup
+	interval := usageInterval
+	if requested {
+		interval = refreshFloor
+	}
+	if c.cfg.T3 != "" && now.Sub(c.lastT3Read) >= interval {
+		c.lastT3Read = now
+		wait.Go(func() { c.readAntigravity(ctx) })
+	}
 	for id, credentials := range groups {
 		r := readings[id]
 		cred, fault := c.choose(credentials, requested, now)
@@ -353,6 +366,28 @@ func (c *Collector) readUsage(ctx context.Context, requested bool) (attempted bo
 	}
 	wait.Wait()
 	return attempted
+}
+
+func (c *Collector) readAntigravity(ctx context.Context) {
+	subs, err := provider.Antigravity(ctx, c.cfg.T3, c.cfg.Machine.ID)
+	if ctx.Err() != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err == nil {
+		// A successful empty report also covers revoked usage access.
+		c.t3Failure = ""
+		c.antigravity = subs
+	} else {
+		if err.Error() != c.t3Failure && !errors.Is(err, os.ErrNotExist) {
+			c.cfg.Log.Warn("cannot read cached T3 Code limits", "error", err)
+		}
+		c.t3Failure = err.Error()
+		for i := range c.antigravity {
+			c.antigravity[i].Reading.Error = &api.Fault{Code: "t3_unavailable", Message: "Could not read cached limits from T3 Code. Check that it is running."}
+		}
+	}
 }
 
 // read asks for a subscription's usage with one of its logins on this machine,
@@ -565,6 +600,10 @@ func (c *Collector) build(now time.Time) api.State {
 			s.Usage = r.Usage
 			s.Derive(now)
 		}
+		subscriptions = append(subscriptions, s)
+	}
+	for _, s := range c.antigravity {
+		s.Derive(now)
 		subscriptions = append(subscriptions, s)
 	}
 	slices.SortStableFunc(subscriptions, func(a, b api.Subscription) int { return cmp.Compare(a.Provider, b.Provider) })

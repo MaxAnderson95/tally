@@ -176,6 +176,10 @@ public struct Failover: Decodable, Equatable, Sendable {
 }
 
 public struct Subscription: Decodable, Identifiable, Equatable, Sendable {
+    /// T3 Code reports Antigravity quotas without an OpenCode login.
+    public static let antigravityProvider = Integration(rawValue: "antigravity")
+    public var isQuotaOnly: Bool { provider == Self.antigravityProvider }
+
     public let id: String
     public let provider: Integration
     public let kind: Kind

@@ -74,7 +74,9 @@ struct WindowLines: View {
                 let color = level == .ok ? Theme.ink : Theme.color(for: level)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(reading.window.label).face(Theme.small).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                        // Keep a model family such as Claude/GPT together when the period wraps.
+                        Text(reading.window.label.replacingOccurrences(of: "/", with: "/\u{2060}"))
+                            .face(Theme.small).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                         Meter(reading, isOld: isOld).frame(width: meter).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
                         Text(reading.percent).face([.low, .risk].contains(level) ? Theme.lineStrong : Theme.line, color).fixedSize().frame(width: 44, alignment: .trailing)
                         VStack(alignment: .trailing, spacing: 0) {
@@ -106,7 +108,7 @@ struct AccountRow: View {
     var login: Integration?
     let label: String
     let caption: String
-    let use: AccountUse
+    let use: AccountUse?
     let quota: Quota
     var issue: Issue?
     /// Leaves room for the button that opens the chooser.

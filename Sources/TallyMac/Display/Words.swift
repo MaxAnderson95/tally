@@ -23,6 +23,7 @@ extension Integration {
 extension Subscription {
     /// Every connection that reaches this subscription.
     func source(_ logins: [Login]) -> String {
+        if provider == Self.antigravityProvider { return "Antigravity" }
         var names: [String] = []
         for login in logins {
             let name = login.integration.connection(kind)
@@ -38,6 +39,7 @@ extension Subscription {
 
     /// The line under an account's name in a list.
     func caption(label: String, source: String) -> String {
+        if isQuotaOnly { return sourceAndPlan(source) }
         guard label == source, !source.hasPrefix("OpenCode"), let plan else { return source }
         return plan
     }
@@ -173,8 +175,10 @@ extension TallyState {
             if windows.isEmpty { lines.append("No reading") }
             if let issue = subscription.issue { lines.append(issue.rawValue) }
         }
-        let active = logins.filter(\.login.active).map(\.machine.name)
-        lines.append(active.isEmpty ? "Not active" : "In use on \(active.formatted(.list(type: .and)))")
+        if !subscription.isQuotaOnly {
+            let active = logins.filter(\.login.active).map(\.machine.name)
+            lines.append(active.isEmpty ? "Not active" : "In use on \(active.formatted(.list(type: .and)))")
+        }
         return lines.joined(separator: "\n")
     }
 }

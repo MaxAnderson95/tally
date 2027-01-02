@@ -80,6 +80,9 @@ func (f *Fleet) failoverState(logins []api.Login) []api.Failover {
 }
 
 func (f *Fleet) SetFailover(integration string, settings api.FailoverSettings) error {
+	if integration == "antigravity" {
+		return &api.Fault{Code: "invalid_request", Message: "Tally can only show quotas for Antigravity accounts."}
+	}
 	if settings.ThresholdPercent < 0 || settings.ThresholdPercent > 50 {
 		return &api.Fault{Code: "invalid_request", Message: "thresholdPercent must be 0 to 50."}
 	}

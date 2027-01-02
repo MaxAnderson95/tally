@@ -67,6 +67,30 @@ struct Demo {
         }
     }
 
+    mutating func antigravityAccounts() {
+        let state = json["state"] as! Object
+        set("machines", Array((state["machines"] as! [Object]).prefix(1)))
+        edit("machines") { ($0["logins"], $0["failover"]) = ([], []) }
+        func window(_ label: String, _ left: Int, _ seconds: Int) -> Object {
+            ["id": label, "label": label, "scope": "model", "overview": true, "durationSeconds": seconds,
+             "remainingPercent": left, "resetPassed": false, "resetsAt": seconds == 18000 ? "2026-12-26T01:30:00Z" : "2026-12-28T21:30:00Z"]
+        }
+        let windows = [window("Gemini 5-hour", 72, 18000), window("Gemini weekly", 85, 604800),
+                       window("Claude/GPT 5-hour", 51, 18000), window("Claude/GPT weekly", 8, 604800)]
+        let fresh: Object = [
+            "id": "research", "provider": "antigravity", "kind": "subscription", "name": "Research", "plan": "Google AI Pro",
+            "identified": true, "color": 1, "merged": [], "usage": ["windows": windows],
+            "reading": ["observedAt": "2026-12-25T23:30:00Z", "stale": false] as Object,
+        ]
+        var old = fresh
+        (old["id"], old["name"], old["color"], old["plan"]) = ("studio", "Studio", 2, NSNull())
+        old["usage"] = ["windows": [window("Gemini weekly", 33, 604800)]]
+        old["reading"] = ["observedAt": "2026-12-25T22:15:00Z", "stale": true,
+                           "error": ["code": "t3_unavailable", "message": "Could not read cached limits from T3 Code."]] as Object
+        set("subscriptions", [fresh, old])
+        set("pins", ["research", "studio"])
+    }
+
     /// The recorded answer to a request. Every command answers with the state as it is.
     fileprivate func answer(to path: String) -> Data {
         if path.hasSuffix("/activity") { return data(of: (json["activity"] as! Object)[path.split(separator: "/").dropLast().last.map(String.init)!]!) }

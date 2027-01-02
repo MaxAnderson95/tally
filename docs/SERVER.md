@@ -37,10 +37,21 @@ Tally appears under Login Items in System Settings, where it can be turned off. 
 | `TALLY_OPENCODE_DB` | OpenCode's own location | OpenCode's credential database |
 | `TALLY_OPENCODE_SERVICE` | `~/.local/state/opencode/service.json` | How to reach OpenCode when switching accounts |
 | `TALLY_STATE_DIR` | `~/.local/state/tally` | Readings, links, client tokens and the reset journal |
+| `TALLY_T3_DIR` | `~/.t3` | T3 Code home for cached Antigravity limits and thread ID lookup |
 | `TALLY_TOKEN` | created in the state directory | The owner's API token, at least 16 characters |
 | `TALLY_URL` | the local server | The server that commands talk to |
 
 Keep the state directory. `resets.json` in it is what stops a repeated request from spending a second banked reset.
+
+## Antigravity
+
+In T3 Code, add one Antigravity provider instance per Google account. Sign in and enable **Show in Usage** on each instance you want to monitor. Check **Usage > Limits** in T3 Code first. Tally shows the same accounts under **Other accounts**, including separate Gemini and Claude/GPT limits when available.
+
+Every two minutes, Tally runs `t3 usage limits` against the local T3 Code server. It looks for the server in `~/.t3/serve`, then `~/.t3`, and uses the matching installed runtime or `t3` on the server's `PATH`. Refresh in Tally rereads the cache. To ask for a new reading, refresh the provider in T3 Code. Tally never runs `agy`, reads Google credentials or calls Google.
+
+Linked machines match accounts by email. Accounts without an email stay separate per machine and T3 instance. Tally marks readings stale ten minutes after T3 Code checked them, or immediately if the command fails. A failed read keeps the last limits until a successful read or a Tally restart. When a successful report no longer lists an account, that machine stops reporting it.
+
+Antigravity accounts have no OpenCode login. You can pin them to the Mac menu bar, but switching, thread pins, failover, warm-ups and reset credits are unavailable. Activity still covers only OpenCode.
 
 ## Sign in from a browser or app
 

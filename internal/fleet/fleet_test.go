@@ -206,6 +206,104 @@ func byName(state api.State, name string) (found api.Subscription) {
 	return found
 }
 
+// Use a local T3 installation so a test can only read its own fixture.
+func (m *machine) t3Report(report string) {
+	m.t.Helper()
+	base := filepath.Join(m.dir, "serve")
+	write := func(path, contents string) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			m.t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0o700); err != nil {
+			m.t.Fatal(err)
+		}
+	}
+	write(filepath.Join(base, "limits.json"), report)
+	write(filepath.Join(base, "runtime/versions/1.0.0/t3"), `#!/bin/sh
+test "$#" = 4 && test "$1 $2 $3" = "usage limits --base-dir" || exit 1
+cat "$4/limits.json"
+`)
+	write(filepath.Join(base, "userdata/server-runtime.json"), `{"serverVersion":"1.0.0"}`)
+	m.ahead.Add(int64(time.Minute))
+	m.Refresh(m.t.Context())
+}
+
+func TestAntigravityLimits(t *testing.T) {
+	m := newMachine(t, "test", newProviders())
+	m.t3Report(`{"cached":true,"readAt":"2031-01-01T01:00:00Z","accounts":[
+		{"driver":"codex","id":"ignore","limits":{"windows":[]}},
+		{"driver":"antigravity","id":"env:one","email":"one@example.test","displayName":"Personal","plan":"Pro",
+		"limits":{"checkedAt":"2025-01-01T00:00:00Z","windows":[
+			{"id":"gemini-5h","label":"Session","windowDurationMins":300,"usedPercent":100,"resetsAt":"2025-01-01T02:00:00Z"},
+			{"id":"gemini-weekly","label":"Weekly","windowDurationMins":10080,"usedPercent":23.4,"remainingPercent":77},
+			{"id":"3p-5h","windowDurationMins":300,"usedPercent":0,"resetsAt":"1970-01-01T00:00:00Z"},
+			{"id":"3p-weekly","windowDurationMins":10080,"usedPercent":10},
+			{"id":"other","label":"Other limit","usedPercent":90}
+		]}},
+		{"driver":"antigravity","id":"env:two","email":"two@example.test",
+		"limits":{"checkedAt":"2025-01-02T00:00:00Z","windows":[{"id":"gemini-5h","usedPercent":30}]}}
+	]}`)
+	s := m.Snapshot()
+	one, two := byName(s, "Personal"), byName(s, "two@example.test")
+	if len(s.Subscriptions) != 2 || len(s.Machines[0].Logins) != 0 || len(s.Machines[0].Failover) != 0 ||
+		!one.Identified || !two.Identified || one.ID == two.ID || one.Provider != "antigravity" || one.Plan == nil || *one.Plan != "Pro" {
+		t.Fatalf("accounts: %+v", s)
+	}
+	if !one.Reading.Stale || one.Reading.Error != nil || one.Reading.ObservedAt.Year() != 2025 {
+		t.Fatalf("import replaced the observation time: %+v", one.Reading)
+	}
+	for minutes, stale := range map[int]bool{6: false, 10: true} {
+		sample := one
+		sample.Derive(one.Reading.ObservedAt.Add(time.Duration(minutes) * time.Minute))
+		if sample.Reading.Stale != stale {
+			t.Errorf("at %d minutes stale = %v", minutes, sample.Reading.Stale)
+		}
+	}
+	w := one.Usage.Windows
+	if len(w) != 5 || *w[0].RemainingPercent != 0 || !w[0].ResetPassed || *w[1].RemainingPercent != 76.6 ||
+		*w[2].RemainingPercent != 100 || w[2].ResetsAt != nil || *w[3].DurationSeconds != 604800 {
+		t.Fatalf("limits: %+v", w)
+	}
+	for i, label := range []string{"Gemini 5-hour", "Gemini weekly", "Claude/GPT 5-hour", "Claude/GPT weekly", "Other limit"} {
+		if w[i].Label != label || w[i].Scope != api.ScopeModel || !w[i].Overview {
+			t.Errorf("window %d: %+v", i, w[i])
+		}
+	}
+	if err := m.SetPins([]string{one.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if m.Switch(t.Context(), one.ID) == nil || m.PinThread(t.Context(), "thread", one.Provider, api.ThreadPinRequest{LoginID: one.ID}) == nil ||
+		m.SetFailover(one.Provider, api.FailoverSettings{Enabled: true}) == nil ||
+		m.SetWarmup(t.Context(), one.ID, api.WarmupSettings{Enabled: true, Model: "gemini"}) == nil {
+		t.Fatal("a quota-only account accepted a login operation")
+	}
+	m.t3Report(`{"cached":false,"accounts":[]}`)
+	if got := byName(m.Snapshot(), one.Name); got.Reading.Error == nil || got.Usage == nil || !got.Reading.ObservedAt.Equal(*one.Reading.ObservedAt) {
+		t.Errorf("failed read lost the previous reading: %+v", got)
+	}
+	m.t3Report(`{"cached":true,"accounts":[]}`)
+	if len(m.Snapshot().Subscriptions) != 0 {
+		t.Error("retained accounts after T3 removed them")
+	}
+}
+
+func TestLinkedAntigravityAccounts(t *testing.T) {
+	p := newProviders()
+	a, b := newMachine(t, "a", p), newMachine(t, "b", p)
+	const report = `{"cached":true,"accounts":[
+		{"driver":"antigravity","id":"env:one","email":"shared@example.test","limits":{"checkedAt":"2025-01-01T00:00:00Z","windows":[{"id":"gemini-weekly","usedPercent":40}]}},
+		{"driver":"antigravity","id":"env:two","displayName":"Unknown","limits":{"checkedAt":"2025-01-01T00:00:00Z","windows":[{"id":"gemini-weekly","usedPercent":50}]}}
+	]}`
+	a.t3Report(report)
+	b.t3Report(strings.NewReplacer("shared@", "SHARED@", "env:one", "env:other", "2025-", "2026-", ":40}", ":60}").Replace(report))
+	a.link(b)
+	a.eventually("the newest shared quota and two machine-local accounts", func(s api.State) bool {
+		shared := byName(s, "shared@example.test")
+		return len(s.Subscriptions) == 3 && shared.Identified && *shared.Usage.Windows[0].RemainingPercent == 40 &&
+			!byName(s, "Unknown").Identified
+	})
+}
+
 func pair(t *testing.T) (a, b *machine, p *providers) {
 	p = newProviders()
 	for _, name := range []string{"shared", "only-b"} {

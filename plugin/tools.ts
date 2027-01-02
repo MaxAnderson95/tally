@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
 import { Refused, type Accounts } from "./accounts.ts"
-import { pinsText, sleepSummary, statusText, subscriptionOf } from "./display.ts"
+import { pinsText, quotaOnly, sleepSummary, statusText, subscriptionOf } from "./display.ts"
 import { TallyError, type Login, type Machine, type State, type Tally } from "./tally.ts"
 
 type ToolEditor = Parameters<Parameters<Parameters<Plugin.Plugin["setup"]>[0]["tool"]["transform"]>[0]>[0]
@@ -31,6 +31,9 @@ const matching = (state: State, machine: Machine, account: string, provider?: st
 function theLogin(state: State, machine: Machine, account: string, provider?: string): Login {
   const matches = matching(state, machine, account, provider)
   if (matches.length === 1) return matches[0]
+  if (!matches.length && state.subscriptions.some((sub) => quotaOnly(sub) && (provider ? same(sub.provider, provider) : same(sub.name, account)))) {
+    throw new Refused("Tally can only show quotas for Antigravity accounts.")
+  }
   throw new Refused(
     `${matches.length ? "Several accounts match" : "No account matches"} "${account}" on ${machine.name}. Accounts there: ${list(machine.logins)}.${matches.length ? " Give the provider, or the account's ID." : ""}`,
   )
@@ -186,7 +189,7 @@ export function addTools(tools: ToolEditor, tally: Tally, accounts: Accounts) {
   tools.add({
     name: "tally_usage",
     description:
-      "Show the user's AI subscription accounts on every machine: usage left in each window, when it resets, whether extra usage is on, and which account is active on each machine and in this thread.",
+      "Show each account's remaining usage, resets and extra usage, including Antigravity quotas cached by T3 Code. For saved logins, show which account is active on each machine and in this thread.",
     input: { type: "object", properties: {}, additionalProperties: false },
     options: pinned,
     execute: (_, call) =>

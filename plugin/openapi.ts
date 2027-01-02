@@ -666,7 +666,7 @@ export interface components {
             /** @description The same on every machine when identified is true. */
             id: string;
             /** @enum {string} */
-            provider: "anthropic" | "openai" | "opencode" | "opencode-go" | "xai";
+            provider: "anthropic" | "openai" | "opencode" | "opencode-go" | "xai" | "antigravity";
             /** @enum {string} */
             kind: "subscription" | "api_key";
             name: string;

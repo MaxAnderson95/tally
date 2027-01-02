@@ -57,6 +57,13 @@ func switchAccount(ctx context.Context, cmd *cli.Command) error {
 			found = append(found, l)
 		}
 	}
+	if len(found) == 0 {
+		for _, sub := range s.Subscriptions {
+			if sub.Provider == "antigravity" && (provider == sub.Provider || provider == "" && strings.EqualFold(sub.Name, name)) {
+				return errors.New("cannot switch to an Antigravity account: Tally only shows its quotas")
+			}
+		}
+	}
 	if len(found) != 1 {
 		return fmt.Errorf("%d accounts on %s match %q: add --provider or use a login ID from `tally status --json`", len(found), m.Name, name)
 	}

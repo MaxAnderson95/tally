@@ -114,6 +114,47 @@ struct SessionTests {
         }
     }
 
+    @Test func antigravityShowsCachedQuotasWithoutLoginActions() async throws {
+        var demo = try Demo()
+        demo.antigravityAccounts()
+        try await on(demo) { stage in
+            let state = try #require(stage.session.state)
+            #expect(state.others.map(\.name) == ["Research", "Studio"])
+            #expect(state.menuBarPins == state.others)
+            let research = try #require(state.subscription("research"))
+            #expect(!Integration.ordered.contains(research.provider))
+            #expect(PinFigures(research, now: state.generatedAt).lines.map(\.text) == ["72%", "8%"])
+            let old = try #require(state.subscription("studio"))
+            #expect(PinFigures(old, now: state.generatedAt).lines == [.init(text: "33%", level: .old, warns: false)])
+            let description = state.menuBarDescription(now: state.generatedAt)
+            #expect(description.contains("Research, Antigravity"))
+            #expect(description.contains("Claude/GPT weekly: 8% left"))
+            #expect(!description.contains("Not active"))
+
+            await stage.showPopover()
+            let rows = stage.spoken
+            #expect(!rows.contains { $0.contains("Not in use") || $0.contains("Sign in to a provider") })
+            let row = try #require(rows.first { $0.hasPrefix("Research, Antigravity / Google AI Pro") })
+            await stage.press(row)
+            let details = stage.spoken
+            for limit in ["Gemini 5-hour 72%", "Gemini weekly 85%", "Claude/GPT 5-hour 51%", "Claude/GPT weekly 8%"] {
+                #expect(details.contains { $0.hasPrefix(limit) })
+            }
+            #expect(stage.canPress("Pin to menu bar"))
+            for action in ["Warm-ups", "Use ", "Same account", "Pinned threads", "Banked resets"] {
+                #expect(!details.contains { $0.hasPrefix(action) })
+            }
+
+            stage.popover.back()
+            await stage.settle()
+            let studio = try #require(rows.first { $0.hasPrefix("Studio, Antigravity") })
+            #expect(studio.contains("Reading failed"))
+            await stage.press(studio)
+            #expect(stage.spoken.contains("Could not read cached limits from T3 Code."))
+            #expect(stage.spoken.contains { $0.hasPrefix("Stale. Updated") })
+        }
+    }
+
     @Test func idleAccountsCountOnlyActivePins() async throws {
         var demo = try Demo()
         demo.threadPins[laptop]?.append(Demo.pin("ses_work", "Build", "cred_work_laptop", "2026-12-25T23:00:00Z"))

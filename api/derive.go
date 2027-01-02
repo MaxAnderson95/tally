@@ -5,7 +5,16 @@ import (
 	"time"
 )
 
-const staleAfter = 5 * time.Minute
+// Fresh reports whether a reading is current when choosing between machines
+// and when showing it to a client.
+func (s Subscription) Fresh(now time.Time) bool {
+	limit := 5 * time.Minute
+	if s.Provider == "antigravity" {
+		// T3's five-minute check, the probe itself and Tally's two-minute poll.
+		limit = 10 * time.Minute
+	}
+	return s.Reading.ObservedAt != nil && s.Reading.Error == nil && now.Sub(*s.Reading.ObservedAt) < limit
+}
 
 // Derive fills the fields that depend on the current time. Every server calls
 // it on each answer, including for readings that came from another machine.
@@ -14,7 +23,7 @@ func (s *Subscription) Derive(now time.Time) {
 		return
 	}
 	observed := s.Reading.ObservedAt
-	s.Reading.Stale = observed == nil || s.Reading.Error != nil || now.Sub(*observed) >= staleAfter
+	s.Reading.Stale = !s.Fresh(now)
 	if s.Usage == nil || observed == nil {
 		return
 	}

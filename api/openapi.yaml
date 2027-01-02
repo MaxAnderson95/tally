@@ -547,7 +547,7 @@ components:
       required: [id, provider, kind, name, identified, plan, usage, reading, color, merged, warmup, lastReset]
       properties:
         id: { type: string, description: The same on every machine when identified is true. }
-        provider: { type: string, enum: [anthropic, openai, opencode, opencode-go, xai] }
+        provider: { type: string, enum: [anthropic, openai, opencode, opencode-go, xai, antigravity] }
         kind: { type: string, enum: [subscription, api_key] }
         name: { type: string }
         identified: { type: boolean }

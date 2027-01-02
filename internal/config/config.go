@@ -23,7 +23,7 @@ type Config struct {
 	StateDir string // TALLY_STATE_DIR
 	Database string // TALLY_OPENCODE_DB
 	Service  string // TALLY_OPENCODE_SERVICE
-	T3       string // where T3 Code keeps its databases
+	T3       string // TALLY_T3_DIR
 	Name     string // TALLY_NAME
 	LogFile  string // TALLY_LOG_FILE, empty for standard error
 	token    string // TALLY_TOKEN
@@ -44,7 +44,7 @@ func Load() (Config, error) {
 		StateDir: env("TALLY_STATE_DIR", filepath.Join(state, "tally")),
 		Database: env("TALLY_OPENCODE_DB", opencode.DefaultPath(home)),
 		Service:  env("TALLY_OPENCODE_SERVICE", opencode.DefaultServicePath(state)),
-		T3:       filepath.Join(home, ".t3"),
+		T3:       env("TALLY_T3_DIR", filepath.Join(home, ".t3")),
 		Name:     env("TALLY_NAME", hostname),
 		token:    os.Getenv("TALLY_TOKEN"),
 	}

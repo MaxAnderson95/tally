@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Subscription, type Machine, type ResetCredit, type ResetOperation } from "./api";
+import { quotaOnly } from "./connections";
 import { Icon, Modal, exact, logins, usable, useSession } from "./ui";
 import { resetResult, spend, unanswered, uuid, type Attempt } from "./reset";
 
@@ -306,8 +307,8 @@ export function Settings({ s, close }: { s: Subscription; close: () => void }) {
           />
         </label>
       </div>
-      {s.kind === "subscription" && <Warmup s={s} machines={machines} />}
-      {(matches.length > 0 || s.merged.length > 0) && (
+      {s.kind === "subscription" && !quotaOnly(s.provider) && <Warmup s={s} machines={machines} />}
+      {!quotaOnly(s.provider) && (matches.length > 0 || s.merged.length > 0) && (
         <details className="block">
           <summary>Same account</summary>
           <div className="stack">

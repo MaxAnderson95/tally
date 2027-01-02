@@ -158,11 +158,8 @@ func join(a, b api.Subscription, now time.Time) api.Subscription {
 
 // better prefers a current reading without an error, then the newest.
 func better(a, b api.Subscription, now time.Time) bool {
-	good := func(s api.Subscription) bool {
-		return s.Reading.ObservedAt != nil && s.Reading.Error == nil && now.Sub(*s.Reading.ObservedAt) < 5*time.Minute
-	}
-	if good(a) != good(b) {
-		return good(a)
+	if fresh := a.Fresh(now); fresh != b.Fresh(now) {
+		return fresh
 	}
 	if a.Reading.ObservedAt == nil || b.Reading.ObservedAt == nil {
 		return a.Reading.ObservedAt != nil

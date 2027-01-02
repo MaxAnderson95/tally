@@ -33,6 +33,8 @@ export const sleepSummary = (until: string) =>
 export const subscriptionOf = (state: State, login: Login): Subscription | undefined =>
   state.subscriptions.find(({ id, merged }) => id === login.subscriptionId || merged.some((other) => other.id === login.subscriptionId))
 
+export const quotaOnly = (subscription: Subscription) => subscription.provider === "antigravity"
+
 /** Whether passing the plan's limits costs money: extra usage is on, or there are credits to spend. */
 export function billsBeyondPlan({ usage }: Subscription): boolean {
   return !!usage && (!!usage.extraUsage?.enabled || !!usage.credits?.unlimited || Number(usage.credits?.balance) > 0)
@@ -159,7 +161,7 @@ export function statusText(state: State, now: number): string {
     return [
       `- ${subscription.provider}: ${name}${kind === "api_key" ? " (API key)" : plan ? ` (${plan})` : ""}`,
       `  ${facts.join("; ")}`,
-      `  on ${signedIn.join(", ") || "no machine"}`,
+      quotaOnly(subscription) ? "  quota only, cached by T3 Code" : `  on ${signedIn.join(", ") || "no machine"}`,
     ].join("\n")
   })
 
