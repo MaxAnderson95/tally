@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,6 +17,30 @@ import (
 )
 
 const goUsage = "opencode.ai/zen/go/v1/usage"
+
+func TestT3ReadWarnings(t *testing.T) {
+	w := newWorld(t)
+	var log strings.Builder
+	w.config.Log = slog.New(slog.NewTextHandler(&log, nil))
+	w.config.T3 = t.TempDir()
+	c := collector.New(w.config)
+	w.refresh(c)
+	if log.Len() != 0 {
+		t.Fatalf("missing T3 installation: %s", log.String())
+	}
+	dir := filepath.Join(w.config.T3, "userdata")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "server-runtime.json"), []byte("invalid"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.refresh(c)
+	w.refresh(c)
+	if strings.Count(log.String(), "invalid T3 Code runtime") != 1 {
+		t.Fatalf("expected a single warning with the cause: %s", log.String())
+	}
+}
 
 type world struct {
 	t         *testing.T

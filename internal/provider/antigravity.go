@@ -67,7 +67,11 @@ func Antigravity(ctx context.Context, root, machineID string) ([]api.Subscriptio
 	cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "PATH=" + os.Getenv("PATH")}
 	output, err := cmd.Output()
 	if err != nil {
-		return nil, errors.New("could not read T3 Code limits")
+		// Return only the process error, never its output.
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
 	}
 	var report struct {
 		Cached   bool

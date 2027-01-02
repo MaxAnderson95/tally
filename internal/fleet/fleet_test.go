@@ -252,6 +252,13 @@ func TestAntigravityLimits(t *testing.T) {
 	if !one.Reading.Stale || one.Reading.Error != nil || one.Reading.ObservedAt.Year() != 2025 {
 		t.Fatalf("import replaced the observation time: %+v", one.Reading)
 	}
+	for minutes, stale := range map[int]bool{6: false, 10: true} {
+		sample := one
+		sample.Derive(one.Reading.ObservedAt.Add(time.Duration(minutes) * time.Minute))
+		if sample.Reading.Stale != stale {
+			t.Errorf("at %d minutes stale = %v", minutes, sample.Reading.Stale)
+		}
+	}
 	w := one.Usage.Windows
 	if len(w) != 5 || *w[0].RemainingPercent != 0 || !w[0].ResetPassed || *w[1].RemainingPercent != 76.6 ||
 		*w[2].RemainingPercent != 100 || w[2].ResetsAt != nil || *w[3].DurationSeconds != 604800 {

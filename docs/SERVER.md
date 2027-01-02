@@ -49,7 +49,7 @@ In T3 Code, add one Antigravity provider instance per Google account. Sign in an
 
 Every two minutes, Tally runs `t3 usage limits` against the local T3 Code server. It looks for the server in `~/.t3/serve`, then `~/.t3`, and uses the matching installed runtime or `t3` on the server's `PATH`. Refresh in Tally rereads the cache. To ask for a new reading, refresh the provider in T3 Code. Tally never runs `agy`, reads Google credentials or calls Google.
 
-Linked machines match accounts by email. Accounts without an email stay separate per machine and T3 instance. The reading time comes from T3 Code. If the command fails, Tally marks the last reading stale until a successful read or a Tally restart. When a successful report no longer lists an account, that machine stops reporting it.
+Linked machines match accounts by email. Accounts without an email stay separate per machine and T3 instance. Tally marks readings stale ten minutes after T3 Code checked them, or immediately if the command fails. A failed read keeps the last limits until a successful read or a Tally restart. When a successful report no longer lists an account, that machine stops reporting it.
 
 Antigravity accounts have no OpenCode login. You can pin them to the Mac menu bar, but switching, thread pins, failover, warm-ups and reset credits are unavailable. Activity still covers only OpenCode.
 

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"os"
 	"reflect"
 	"slices"
 	"sync"
@@ -60,6 +61,7 @@ type Collector struct {
 	mu          sync.Mutex // guards everything below
 	credentials []opencode.Credential
 	antigravity []api.Subscription // Already cached by T3, independent of OpenCode logins.
+	t3Failure   string
 	openCode    api.OpenCode
 	collected   bool
 	saved       savedState
@@ -375,8 +377,13 @@ func (c *Collector) readAntigravity(ctx context.Context) {
 	defer c.mu.Unlock()
 	if err == nil {
 		// A successful empty report also covers revoked usage access.
+		c.t3Failure = ""
 		c.antigravity = subs
 	} else {
+		if err.Error() != c.t3Failure && !errors.Is(err, os.ErrNotExist) {
+			c.cfg.Log.Warn("cannot read cached T3 Code limits", "error", err)
+		}
+		c.t3Failure = err.Error()
 		for i := range c.antigravity {
 			c.antigravity[i].Reading.Error = &api.Fault{Code: "t3_unavailable", Message: "Could not read cached limits from T3 Code. Check that it is running."}
 		}

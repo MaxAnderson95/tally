@@ -30,12 +30,10 @@ const matching = (state: State, machine: Machine, account: string, provider?: st
 
 function theLogin(state: State, machine: Machine, account: string, provider?: string): Login {
   const matches = matching(state, machine, account, provider)
-  // A T3 Code account can share its name with a saved login.
-  if (state.subscriptions.some((sub) => quotaOnly(sub) && (provider ? same(sub.provider, provider) : same(sub.name, account)))) {
-    const hint = matches.length ? " Give the provider or login ID to choose the other account." : ""
-    throw new Refused(`Tally can only show quotas for Antigravity accounts.${hint}`)
-  }
   if (matches.length === 1) return matches[0]
+  if (!matches.length && state.subscriptions.some((sub) => quotaOnly(sub) && (provider ? same(sub.provider, provider) : same(sub.name, account)))) {
+    throw new Refused("Tally can only show quotas for Antigravity accounts.")
+  }
   throw new Refused(
     `${matches.length ? "Several accounts match" : "No account matches"} "${account}" on ${machine.name}. Accounts there: ${list(machine.logins)}.${matches.length ? " Give the provider, or the account's ID." : ""}`,
   )

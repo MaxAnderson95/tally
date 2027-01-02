@@ -213,11 +213,11 @@ describe("tools", () => {
     expect(machineChoices(state, NOW)).toEqual(machineChoices(fixture(), NOW))
     expect(usageLine(state, "antigravity", undefined, NOW)).toBeUndefined()
 
-    expect(await run("tally_set_default_account", { account: work.name })).toContain("Give the provider or login ID")
+    expect(await run("tally_set_default_account", { account: "Other" })).toContain("only show quotas")
     expect(await run("tally_pin_threads", { account: work.name, provider: "antigravity" })).toContain("only show quotas")
     expect(await run("tally_pin_threads", { account: "Work", backups: ["Other"] })).toContain("not changed")
     expect(calls).toEqual([])
-    await run("tally_set_default_account", { account: work.name, provider: "anthropic" })
+    await run("tally_set_default_account", { account: work.name })
     expect(calls.at(-1)?.body).toEqual({ loginId: "mac_work" })
   })
 
